@@ -3106,36 +3106,112 @@ if st.session_state.expirations:
                         _sp_note = f" · 🔀 Posible Spread detectado en <b>{' / '.join(_sp_strikes)}</b>"
 
                     if horizon_key == "intra":
-                        _tot_iv = _c_vol_sum + _p_vol_sum
-                        _cp_ratio = (_c_vol_sum / _tot_iv * 100.0) if _tot_iv > 0 else 50.0
-                        if _cp_ratio >= 58 and _net_gex_sum >= 0:
+                        # Priorizar contratos cerca del precio (|Delta| >= 0.10) para evitar que loterías/coberturas lejanas distorsionen el plan de hoy
+                        _in_near_df = df_top[df_top["delta"].abs() >= 0.10].copy()
+                        if _in_near_df.empty:
+                            _in_near_df = df_top.copy()
+                        _in_c = _in_near_df[_in_near_df["contract_type"] == "call"].copy()
+                        _in_p = _in_near_df[_in_near_df["contract_type"] == "put"].copy()
+
+                        _in_c_vol = int(_in_c["volume"].sum()) if not _in_c.empty else 0
+                        _in_p_vol = int(_in_p["volume"].sum()) if not _in_p.empty else 0
+                        _in_gex_sum = float(_in_near_df["net_gex"].sum())
+                        _tot_iv = _in_c_vol + _in_p_vol
+                        _cp_ratio = (_in_c_vol / _tot_iv * 100.0) if _tot_iv > 0 else 50.0
+
+                        if _cp_ratio >= 58 and _in_gex_sum >= 0:
                             _sc_acc, _sc_bdr, _sc_bg = "#2ecc71", "rgba(46,204,113,0.45)", "rgba(46,204,113,0.06)"
                             _sc_title = "🟢 LECTURA DEL FLUJO (INTRADÍA 0–7d): SESGO ALCISTA ACTIVO"
-                        elif _cp_ratio <= 42 or _net_gex_sum < 0:
+                        elif _cp_ratio <= 42 or _in_gex_sum < 0:
                             _sc_acc, _sc_bdr, _sc_bg = "#ff4d4d", "rgba(255,77,77,0.45)", "rgba(255,77,77,0.06)"
                             _sc_title = "🔴 LECTURA DEL FLUJO (INTRADÍA 0–7d): PRECAUCIÓN / PRESIÓN BAJISTA"
                         else:
                             _sc_acc, _sc_bdr, _sc_bg = "#f0b90b", "rgba(240,185,11,0.45)", "rgba(240,185,11,0.06)"
                             _sc_title = "🟡 LECTURA DEL FLUJO (INTRADÍA 0–7d): BATALLA EN RANGO"
 
-                        if _hot_list:
-                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas frescas en {' · '.join(_hot_list[:3])}{_sp_note}."
-                        else:
-                            _l1 = f"<b>• Flujo Activo Hoy:</b> Call líder {_fmt_sc_row(_top_cv, 'vol')} vs Put líder {_fmt_sc_row(_top_pv, 'vol')}{_sp_note}."
+                        def _rank_intra_side(df_side):
+                            if df_side.empty:
+                                return df_side
+                            _tmp = df_side.copy()
+                            _dist_pct = ((_tmp["strike"] - spot_sc).abs() / max(spot_sc, 0.01)) * 100.0
+                            _dte_w = _tmp["dte"].apply(lambda d: 2.0 if int(d) <= 2 else 1.0)
+                            _tmp["_rk"] = (_tmp["volume"] + _tmp["open_interest"] * 0.25) * _dte_w / (1.0 + _dist_pct)
+                            return _tmp.sort_values("_rk", ascending=False)
 
-                        if _near_put_st > 0 and _near_call_st > _near_put_st:
-                            _l2 = f"<b>• Plan Long:</b> Mientras sostenga soporte en <b>${_near_put_st:g}</b>, objetivo hacia el techo Call en <b>${_near_call_st:g}</b> (evita perseguir si rechaza ahí)."
-                        elif _near_call_st > 0:
-                            _l2 = f"<b>• Plan Long:</b> Vigila ruptura con volumen sobre <b>${_near_call_st:g}</b> para continuación alcista intradía."
-                        else:
-                            _l2 = "<b>• Plan Long:</b> Sin muro Call claro en esta vista; espera confirmación de precio y flujo comprador."
+                        _in_c_abv = _rank_intra_side(_in_c[_in_c["strike"] >= spot_sc - 0.001])
+                        _in_p_blw = _rank_intra_side(_in_p[_in_p["strike"] <= spot_sc + 0.001])
+                        _in_call_st = float(_in_c_abv.iloc[0]["strike"]) if not _in_c_abv.empty else _near_call_st
+                        _in_put_st = float(_in_p_blw.iloc[0]["strike"]) if not _in_p_blw.empty else _near_put_st
+                        _in_c_higher = _in_c_abv[_in_c_abv["strike"] > _in_call_st + 0.001] if _in_call_st > 0 else pd.DataFrame()
+                        _in_next_call_st = float(_in_c_higher.iloc[0]["strike"]) if not _in_c_higher.empty else 0.0
+                        _in_p_lower = _in_p_blw[_in_p_blw["strike"] < _in_put_st - 0.001] if _in_put_st > 0 else pd.DataFrame()
+                        _in_next_put_st = float(_in_p_lower.iloc[0]["strike"]) if not _in_p_lower.empty else 0.0
 
-                        if _near_put_st > 0 and _next_put_st > 0:
-                            _l3 = f"<b>• Plan Short:</b> Si pierde <b>${_near_put_st:g}</b> con volumen vendedor, riesgo de caída rápida hacia el siguiente imán Put en <b>${_next_put_st:g}</b>."
-                        elif _near_put_st > 0:
-                            _l3 = f"<b>• Plan Short:</b> Si rompe debajo de <b>${_near_put_st:g}</b> con aumento de IV, aumenta la presión bajista intradía."
+                        # Separar flujo nuevo activo cerca del precio vs coberturas lejanas (|Delta| < 0.10)
+                        _hot_near = []
+                        _hot_far = []
+                        for _, _hr in df_top.sort_values(["dte", "volume"], ascending=[True, False]).iterrows():
+                            _hoi = int(_hr["open_interest"])
+                            _hvol = int(_hr["volume"])
+                            if (_hoi == 0 and _hvol >= 100) or (_hoi > 0 and (_hvol / _hoi) >= 1.0 and _hvol >= 500):
+                                _hrat = "NUEVO" if _hoi == 0 else f"{_hvol / _hoi:.1f}x"
+                                _hside = "CALL" if _hr["contract_type"] == "call" else "PUT"
+                                _hdel = float(_hr["delta"])
+                                if abs(_hdel) >= 0.10:
+                                    _hot_near.append(f"<b>{_hside} ${float(_hr['strike']):g}</b> ({int(_hr['dte'])}d, {_hvol:,} vol, {_hrat})")
+                                else:
+                                    _hot_far.append(f"<b>{_hside} ${float(_hr['strike']):g}</b> ({int(_hr['dte'])}d, {_hvol:,} vol, Δ {_hdel:+.2f})")
+
+                        # Detectar posible Ratio Spread 2x1 (mismo tipo, mismo DTE, volumen ~2x)
+                        _ratio_tag = ""
+                        for _ia in range(len(df_top)):
+                            _va = int(df_top.at[_ia, "volume"])
+                            if _va < 1000:
+                                continue
+                            for _ib in range(_ia + 1, len(df_top)):
+                                _vb = int(df_top.at[_ib, "volume"])
+                                if _vb < 1000:
+                                    continue
+                                if (
+                                    df_top.at[_ia, "contract_type"] == df_top.at[_ib, "contract_type"]
+                                    and int(df_top.at[_ia, "dte"]) == int(df_top.at[_ib, "dte"])
+                                    and float(df_top.at[_ia, "strike"]) != float(df_top.at[_ib, "strike"])
+                                ):
+                                    _rmul = max(_va, _vb) / max(min(_va, _vb), 1)
+                                    if 1.70 <= _rmul <= 2.40:
+                                        _s1, _s2 = sorted([float(df_top.at[_ia, "strike"]), float(df_top.at[_ib, "strike"])])
+                                        _ratio_tag = f" · posible Ratio 2×1 en <b>${_s1:g}/${_s2:g}</b> ({int(df_top.at[_ia, 'dte'])}d)"
+                                        break
+                            if _ratio_tag:
+                                break
+
+                        _far_note = ""
+                        if _hot_far:
+                            _far_note = f" · 🛡️ Cobertura lejana (bajo GEX hoy): {_hot_far[0]}{_ratio_tag}"
+                        elif _ratio_tag:
+                            _far_note = _ratio_tag
+
+                        if _hot_near:
+                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas activas en {' · '.join(_hot_near[:3])}{_sp_note}{_far_note}."
+                        elif _hot_list:
+                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas frescas en {' · '.join(_hot_list[:3])}{_sp_note}{_ratio_tag}."
                         else:
-                            _l3 = "<b>• Plan Short:</b> Sin concentración fuerte de Puts activos en 0–7d; no forzar cortos contra tendencia."
+                            _l1 = f"<b>• Flujo Activo Hoy:</b> Call líder {_fmt_sc_row(_top_cv, 'vol')} vs Put líder {_fmt_sc_row(_top_pv, 'vol')}{_sp_note}{_far_note}."
+
+                        _next_c_txt = f" (siguiente muro <b>${_in_next_call_st:g}</b>)" if _in_next_call_st > 0 else ""
+                        if _in_put_st > 0 and _in_call_st > _in_put_st:
+                            _l2 = f"<b>• Plan Long:</b> Mientras sostenga soporte en <b>${_in_put_st:g}</b>, objetivo hacia el techo Call en <b>${_in_call_st:g}</b>{_next_c_txt} (evita perseguir si rechaza ahí)."
+                        elif _in_call_st > 0:
+                            _l2 = f"<b>• Plan Long:</b> Vigila ruptura con volumen sobre <b>${_in_call_st:g}</b>{_next_c_txt} para continuación alcista intradía."
+                        else:
+                            _l2 = "<b>• Plan Long:</b> Sin muro Call claro cerca del precio; espera confirmación de flujo comprador."
+
+                        if _in_put_st > 0 and _in_next_put_st > 0:
+                            _l3 = f"<b>• Plan Short:</b> Si pierde <b>${_in_put_st:g}</b> con volumen vendedor, riesgo de caída rápida hacia el siguiente imán Put en <b>${_in_next_put_st:g}</b>."
+                        elif _in_put_st > 0:
+                            _l3 = f"<b>• Plan Short:</b> Si rompe debajo de <b>${_in_put_st:g}</b> con aumento de IV, aumenta la presión bajista intradía."
+                        else:
+                            _l3 = "<b>• Plan Short:</b> Sin concentración fuerte de Puts activos cerca del precio; no forzar cortos contra tendencia."
 
                     elif horizon_key == "swing":
                         _c_sw = _c_oi_sum + _c_vol_sum
