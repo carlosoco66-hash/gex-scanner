@@ -2716,16 +2716,8 @@ if st.session_state.expirations:
             # Gráfico GEX
             fig_gex = plot_gex_plotly(df_gex, res['Spot Price'], mode=engine_mode, pct=rango_pct)
             st.plotly_chart(fig_gex, use_container_width=True)
-            
-            # Gráfico DEX
-            fig_dex = plot_dex_plotly(df_dex, res['Spot Price'], mode=engine_mode, pct=rango_pct)
-            st.plotly_chart(fig_dex, use_container_width=True)
-            
-            # Gráfico OI vs Net GEX
-            fig_oi = plot_oi_gex_plotly(df_gex, res['Spot Price'], pct=rango_pct)
-            st.plotly_chart(fig_oi, use_container_width=True)
 
-            # Lectura automática de 1 línea para Gráficos GEX & DEX
+            # Lectura automática de 1 línea entre GEX y DEX
             _gx_spot = float(res["Spot Price"])
             _gx_sub = df_gex[(df_gex["strike"] >= _gx_spot * (1 - rango_pct / 100.0)) & (df_gex["strike"] <= _gx_spot * (1 + rango_pct / 100.0))] if not df_gex.empty else pd.DataFrame()
             _dx_sub = df_dex[(df_dex["strike"] >= _gx_spot * (1 - rango_pct / 100.0)) & (df_dex["strike"] <= _gx_spot * (1 + rango_pct / 100.0))] if not df_dex.empty else pd.DataFrame()
@@ -2751,6 +2743,14 @@ if st.session_state.expirations:
                 _gx_bits.append(f"Muros DEX: Call <b>${float(_dx_c['strike']):g}</b> · Put <b>${float(_dx_p['strike']):g}</b>")
             if _gx_bits:
                 st.markdown(_reading_bar("📌 Lectura GEX & DEX", " · ".join(_gx_bits) + ".", _gx_acc), unsafe_allow_html=True)
+
+            # Gráfico DEX
+            fig_dex = plot_dex_plotly(df_dex, res['Spot Price'], mode=engine_mode, pct=rango_pct)
+            st.plotly_chart(fig_dex, use_container_width=True)
+            
+            # Gráfico OI vs Net GEX
+            fig_oi = plot_oi_gex_plotly(df_gex, res['Spot Price'], pct=rango_pct)
+            st.plotly_chart(fig_oi, use_container_width=True)
 
             # Fila 6: Scanner de Contratos por Horizonte (4 vistas: Completa + Intradía + Swing + Largo Plazo)
             if not df_raw.empty:
