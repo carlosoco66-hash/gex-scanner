@@ -231,6 +231,15 @@ def format_millions(val, mode="USD"):
         prefix = "-" if is_neg else ""
         return f"{prefix}{s}$"
 
+
+def _reading_bar(badge, body_html, accent="#58a6ff"):
+    return (
+        f'<div style="background:#161b22;border:1px solid #30363d;border-left:4px solid {accent};'
+        f'border-radius:8px;padding:8px 12px;margin:4px 0 12px 0;font-size:12.5px;line-height:1.5;color:#c9d1d9;">'
+        f'<span style="color:#ffffff;font-weight:800;">{badge}:</span> {body_html}'
+        f'</div>'
+    )
+
 # Helper para mapear ticker a TradingView (con detección automática de exchange para stocks y ETFs)
 @st.cache_data(ttl=86400)
 def get_tv_symbol(ticker):
@@ -657,6 +666,52 @@ if _disc_configured:
                 unsafe_allow_html=True,
             )
 
+            # Lectura automática de 1 línea para Discord Sweeps
+            _dw_c_tot = sum(float(x.get("prem_usd", 0.0)) for x in filtered if x.get("type") == "CALL")
+            _dw_p_tot = sum(float(x.get("prem_usd", 0.0)) for x in filtered if x.get("type") == "PUT")
+            _dw_tot = _dw_c_tot + _dw_p_tot
+            _dw_c_pct = (_dw_c_tot / _dw_tot * 100.0) if _dw_tot > 0 else 50.0
+            _dw_p_pct = 100.0 - _dw_c_pct
+            _dw_c_map = {}
+            _dw_p_map = {}
+            for _x in filtered:
+                _tk = str(_x.get("ticker", ""))
+                _pr = float(_x.get("prem_usd", 0.0))
+                _ht = int(_x.get("hits", 1))
+                _tgt = _dw_c_map if _x.get("type") == "CALL" else _dw_p_map
+                if _tk not in _tgt:
+                    _tgt[_tk] = [0.0, 0]
+                _tgt[_tk][0] += _pr
+                _tgt[_tk][1] += _ht
+
+            def _fmt_dw_leaders(d_map, limit=3):
+                ranked = sorted(d_map.items(), key=lambda kv: kv[1][0], reverse=True)[:limit]
+                parts = []
+                for tk_k, (pr_s, ht_s) in ranked:
+                    ht_txt = f" ({ht_s}x)" if ht_s > 1 else ""
+                    parts.append(f"<b>{tk_k}</b> {format_millions(pr_s, 'USD')}{ht_txt}")
+                return " · ".join(parts) if parts else "Sin flujo"
+
+            _dw_c_ldr = _fmt_dw_leaders(_dw_c_map, 3)
+            _dw_p_ldr = _fmt_dw_leaders(_dw_p_map, 3)
+            if _dw_c_pct >= 58:
+                _dw_acc = "#2ecc71"
+                _dw_tone = f"<b style='color:#2ecc71;'>Calls dominan {_dw_c_pct:.0f}%</b> ({format_millions(_dw_c_tot, 'USD')} vs {format_millions(_dw_p_tot, 'USD')} Puts)"
+            elif _dw_p_pct >= 58:
+                _dw_acc = "#ff4d4d"
+                _dw_tone = f"<b style='color:#ff4d4d;'>Puts dominan {_dw_p_pct:.0f}%</b> ({format_millions(_dw_p_tot, 'USD')} vs {format_millions(_dw_c_tot, 'USD')} Calls)"
+            else:
+                _dw_acc = "#f0b90b"
+                _dw_tone = f"<b style='color:#f0b90b;'>Flujo mixto</b> (Calls {_dw_c_pct:.0f}% / Puts {_dw_p_pct:.0f}%)"
+            st.markdown(
+                _reading_bar(
+                    f"📌 Ballenas ({_dw_range_lbl})",
+                    f"{_dw_tone} · 🟢 Top Calls: {_dw_c_ldr} · 🔴 Top Puts: {_dw_p_ldr}.",
+                    _dw_acc,
+                ),
+                unsafe_allow_html=True,
+            )
+
             # Botones rápidos 1-clic para cargar cualquiera de los tickers detectados arriba
             uniq_syms = []
             for r in filtered:
@@ -737,6 +792,23 @@ if _disc_configured:
                 f'<tbody>{rows_h}</tbody></table></div>',
                 unsafe_allow_html=True,
             )
+
+            # Lectura automática de 1 línea para Dark Pool
+            _dp_sorted = sorted(filtered, key=lambda x: float(x.get("amount_usd", 0.0)), reverse=True)[:3]
+            _dp_parts = []
+            for _dp in _dp_sorted:
+                _dp_amt = float(_dp.get("amount_usd", 0.0))
+                _dp_disp = format_millions(_dp_amt, "USD") if _dp_amt > 0 else str(_dp.get("amount_str", "-"))
+                _dp_parts.append(f"<b>{_dp['ticker']}</b> {_dp_disp} en <b>${float(_dp['price']):.2f}</b>")
+            if _dp_parts:
+                st.markdown(
+                    _reading_bar(
+                        f"📌 Dark Pool ({_dw_range_lbl})",
+                        f"Mayores bloques: {' · '.join(_dp_parts)} — vigila esos precios como zonas institucionales de soporte/resistencia.",
+                        "#38bdf8",
+                    ),
+                    unsafe_allow_html=True,
+                )
 
             uniq_syms = []
             for r in filtered:
@@ -1074,6 +1146,38 @@ if st.session_state.expirations:
                 )
                 st.markdown(pf_html, unsafe_allow_html=True)
 
+                # Lectura automática de 1 línea para Premium Flow
+                _pf_tot = float(total_put_prem) + float(total_call_prem)
+                if _pf_tot > 0 and not df_pf_sub.empty:
+                    _pf_p_pct = float(total_put_prem) / _pf_tot * 100.0
+                    _pf_c_pct = 100.0 - _pf_p_pct
+                    _pf_top_p = df_pf_sub.loc[df_pf_sub[p_col].idxmax()]
+                    _pf_top_c = df_pf_sub.loc[df_pf_sub[c_col].idxmax()]
+                    _pf_ps = float(_pf_top_p["strike"])
+                    _pf_pv = float(_pf_top_p[p_col])
+                    _pf_cs = float(_pf_top_c["strike"])
+                    _pf_cv = float(_pf_top_c[c_col])
+                    _pf_spot = float(res["Spot Price"])
+                    _pf_p_pos = "ITM arriba del precio" if _pf_ps > _pf_spot else "soporte/defensa Put"
+                    _pf_c_pos = "ITM debajo del precio" if _pf_cs < _pf_spot else "objetivo/techo Call"
+                    if _pf_p_pct >= 58:
+                        _pf_acc = "#ff4d4d"
+                        _pf_lead = f"<b style='color:#ff4d4d;'>Puts dominan {_pf_p_pct:.0f}%</b> ({format_millions(total_put_prem, 'USD')} vs {format_millions(total_call_prem, 'USD')} Calls)"
+                    elif _pf_c_pct >= 58:
+                        _pf_acc = "#2ecc71"
+                        _pf_lead = f"<b style='color:#2ecc71;'>Calls dominan {_pf_c_pct:.0f}%</b> ({format_millions(total_call_prem, 'USD')} vs {format_millions(total_put_prem, 'USD')} Puts)"
+                    else:
+                        _pf_acc = "#f0b90b"
+                        _pf_lead = f"<b style='color:#f0b90b;'>Flujo equilibrado</b> (Calls {_pf_c_pct:.0f}% / Puts {_pf_p_pct:.0f}%)"
+                    st.markdown(
+                        _reading_bar(
+                            "📌 Lectura Premium Flow",
+                            f"{_pf_lead} · Mayor prima Put en <b>${_pf_ps:g}</b> ({format_millions(_pf_pv, 'USD')}, {_pf_p_pos}) · Mayor prima Call en <b>${_pf_cs:g}</b> ({format_millions(_pf_cv, 'USD')}, {_pf_c_pos}).",
+                            _pf_acc,
+                        ),
+                        unsafe_allow_html=True,
+                    )
+
             # Fila 4.75: Panel FLUJO EN VIVO (FlashAlpha Live Flow)
             st.markdown("<h2 class='custom-header'>2 · FLUJO EN VIVO (FlashAlpha Live Flow)</h2>", unsafe_allow_html=True)
             live_flow = cached_fetch_live_flow(ticker, api_key)
@@ -1288,6 +1392,33 @@ if st.session_state.expirations:
                         )
                         st.markdown(lf_tbl_html, unsafe_allow_html=True)
                         st.caption("💡 **Mapa de intensidad (fuerte → medio → suave):** 🟢 Verde = Top 3 Call Vol hoy · 🔴 Rojo = Top 3 Put Vol hoy · 🔵 Cian = Top 3 Call OI · 🟡 Ámbar = Top 3 Put OI · **⚔️ = Zona de batalla** (strike en Top 3 de Calls y Puts a la vez).")
+
+                        # Lectura automática de 1 línea para Top Strikes Activos
+                        _ts_c_parts = [f"<b>${float(r_['strike']):g}</b> ({_fmt_k(r_['call_volume'])})" for _, r_ in cvol_top.head(2).iterrows()]
+                        _ts_p_parts = [f"<b>${float(r_['strike']):g}</b> ({_fmt_k(r_['put_volume'])})" for _, r_ in pvol_top.head(2).iterrows()]
+                        _ts_c_txt = ", ".join(_ts_c_parts) if _ts_c_parts else "N/D"
+                        _ts_p_txt = ", ".join(_ts_p_parts) if _ts_p_parts else "N/D"
+                        _ts_pos = top_flow_df[top_flow_df["net_gex"] > 0]
+                        _ts_neg = top_flow_df[top_flow_df["net_gex"] < 0]
+                        _ts_gex_bits = []
+                        if not _ts_pos.empty:
+                            _pos_near = _ts_pos.iloc[(_ts_pos["strike"] - float(res["Spot Price"])).abs().argsort()[:1]].iloc[0]
+                            _ts_gex_bits.append(f"Soporte/Imán Net GEX+: <b>${float(_pos_near['strike']):g}</b> (+{format_millions(float(_pos_near['net_gex']), 'USD')})")
+                        if not _ts_neg.empty:
+                            _neg_max = _ts_neg.loc[_ts_neg["net_gex"].idxmin()]
+                            _ts_gex_bits.append(f"Foco Net GEX-: <b>${float(_neg_max['strike']):g}</b> ({format_millions(float(_neg_max['net_gex']), 'USD')})")
+                        _ts_cv_sum = float(top_flow_df["call_volume"].sum())
+                        _ts_pv_sum = float(top_flow_df["put_volume"].sum())
+                        _ts_acc = "#2ecc71" if _ts_cv_sum > _ts_pv_sum * 1.15 else ("#ff4d4d" if _ts_pv_sum > _ts_cv_sum * 1.15 else "#f0b90b")
+                        _ts_gex_tail = (" · " + " · ".join(_ts_gex_bits)) if _ts_gex_bits else ""
+                        st.markdown(
+                            _reading_bar(
+                                "📌 Lectura Top Strikes",
+                                f"🟢 Call Vol fuerte en {_ts_c_txt} vs 🔴 Put Vol en {_ts_p_txt}{_ts_gex_tail}.",
+                                _ts_acc,
+                            ),
+                            unsafe_allow_html=True,
+                        )
 
             # Fila 4.85: Panel 3 · PANEL TÁCTICO INTRADÍA (VEX, CHEX, Pin Risk & Expected Move)
             st.markdown("<h2 class='custom-header'>3 · PANEL TÁCTICO INTRADÍA (VEX, CHEX, Pin Risk & Expected Move)</h2>", unsafe_allow_html=True)
@@ -2378,6 +2509,32 @@ if st.session_state.expirations:
                     unsafe_allow_html=True,
                 )
                 st.caption("💡 **Cómo leer VEX:** En strikes con VEX positivo (verde), una caída de la Volatilidad Implícita (IV) obliga a los dealers a **comprar subyacente** (combustible alcista). En strikes con VEX negativo (azul), una subida de IV acelera las ventas.")
+                # Lectura automática de 1 línea para VEX
+                _vx_bits = []
+                if len(iv_hist) >= 2:
+                    _iv0 = float(iv_hist[0]["iv"])
+                    _iv1 = float(iv_hist[-1]["iv"])
+                    _iv_diff = _iv1 - _iv0
+                    if _iv_diff <= -0.4:
+                        _vx_bits.append(f"<b style='color:#2ecc71;'>IV bajando</b> ({_iv0:.1f}% → {_iv1:.1f}%, favorece compras Vanna)")
+                    elif _iv_diff >= 0.4:
+                        _vx_bits.append(f"<b style='color:#ff4d4d;'>IV subiendo</b> ({_iv0:.1f}% → {_iv1:.1f}%, cuidado en zonas VEX-)")
+                    else:
+                        _vx_bits.append(f"<b>IV estable</b> ({_iv1:.1f}%)")
+                elif len(iv_hist) == 1:
+                    _vx_bits.append(f"<b>IV ATM actual: {float(iv_hist[0]['iv']):.1f}%</b>")
+                if not df_vp.empty and "net_vex" in df_vp.columns:
+                    _vp_pos = df_vp[df_vp["net_vex"] > 0]
+                    _vp_neg = df_vp[df_vp["net_vex"] < 0]
+                    if not _vp_pos.empty:
+                        _vp_p = _vp_pos.loc[_vp_pos["net_vex"].idxmax()]
+                        _vx_bits.append(f"Mayor VEX+ alcista en <b>${float(_vp_p['strike']):g}</b> ({format_millions(float(_vp_p['net_vex']), engine_mode)})")
+                    if not _vp_neg.empty:
+                        _vp_n = _vp_neg.loc[_vp_neg["net_vex"].idxmin()]
+                        _vx_bits.append(f"Mayor VEX- acelerador en <b>${float(_vp_n['strike']):g}</b> ({format_millions(float(_vp_n['net_vex']), engine_mode)})")
+                if _vx_bits:
+                    _vx_acc = "#2ecc71" if net_vex_val > 0 else ("#ff4d4d" if net_vex_val < 0 else "#58a6ff")
+                    st.markdown(_reading_bar("📌 Lectura VEX", " · ".join(_vx_bits) + ".", _vx_acc), unsafe_allow_html=True)
 
             with tab_chex:
                 df_cp = df_gex[(df_gex["strike"] >= spot_now * (1 - rango_pct / 100.0)) & (df_gex["strike"] <= spot_now * (1 + rango_pct / 100.0))].copy()
@@ -2400,6 +2557,27 @@ if st.session_state.expirations:
                 )
                 st.plotly_chart(fig_chex, use_container_width=True)
                 st.caption("💡 **Cómo leer CHEX:** Muestra cuánto delta se deshace cada día solo por el paso del tiempo (efecto muy fuerte después del mediodía y en contratos de 0 a 8 DTE).")
+                # Lectura automática de 1 línea para CHEX
+                _cx_bits = []
+                if net_chex_val > 0:
+                    _cx_acc = "#2ecc71"
+                    _cx_bits.append(f"<b style='color:#2ecc71;'>CHEX Neto positivo</b> ({format_millions(net_chex_val, engine_mode)}/día → el paso del tiempo aporta soporte/compras suaves)")
+                elif net_chex_val < 0:
+                    _cx_acc = "#ff4d4d"
+                    _cx_bits.append(f"<b style='color:#ff4d4d;'>CHEX Neto negativo</b> ({format_millions(net_chex_val, engine_mode)}/día → el paso del tiempo genera presión vendedora gradual)")
+                else:
+                    _cx_acc = "#58a6ff"
+                    _cx_bits.append("<b>CHEX Neto neutral</b> (baja influencia del paso del tiempo hoy)")
+                if not df_cp.empty and "net_chex" in df_cp.columns:
+                    _cp_pos = df_cp[df_cp["net_chex"] > 0]
+                    _cp_neg = df_cp[df_cp["net_chex"] < 0]
+                    if not _cp_pos.empty:
+                        _cp_p = _cp_pos.loc[_cp_pos["net_chex"].idxmax()]
+                        _cx_bits.append(f"Soporte Charm en <b>${float(_cp_p['strike']):g}</b>")
+                    if not _cp_neg.empty:
+                        _cp_n = _cp_neg.loc[_cp_neg["net_chex"].idxmin()]
+                        _cx_bits.append(f"Presión Charm en <b>${float(_cp_n['strike']):g}</b>")
+                st.markdown(_reading_bar("📌 Lectura CHEX", " · ".join(_cx_bits) + ".", _cx_acc), unsafe_allow_html=True)
 
             with tab_pin:
                 col_p1, col_p2, col_p3 = st.columns(3)
@@ -2441,6 +2619,21 @@ if st.session_state.expirations:
                     )
                     st.markdown(pin_tbl_html, unsafe_allow_html=True)
                 st.caption("💡 **Pin Risk (0-100):** Combina concentración de OI (30%), cercanía al Spot (25%), peso de vencimientos cortos (25%) y magnitud Gamma (20%). Un score >65 indica fuerte atracción/freno en ese strike.")
+                # Lectura automática de 1 línea para Flow Levels & Pin Risk
+                _pn_dist = ((pin_st - spot_now) / spot_now * 100.0) if spot_now > 0 else 0.0
+                if pin_sc >= 65:
+                    _pn_acc = "#f0b90b"
+                    _pn_txt = (
+                        f"<b style='color:#f0b90b;'>Imán fuerte en ${pin_st:g}</b> (Score {pin_sc:.0f}/100, {_pn_dist:+.1f}% vs Spot) "
+                        f"dentro del pasillo <b>${p_wall:g} ↔ ${c_wall:g}</b> — alto riesgo de lateralidad y quema de prima (theta); evita perseguir en medio del rango."
+                    )
+                else:
+                    _pn_acc = "#58a6ff"
+                    _pn_txt = (
+                        f"Atracción moderada en <b>${pin_st:g}</b> (Score {pin_sc:.0f}/100) con muros en "
+                        f"<b>Piso ${p_wall:g} ↔ Techo ${c_wall:g}</b> — espera ruptura confirmada o rebote limpio en los extremos."
+                    )
+                st.markdown(_reading_bar("📌 Lectura Pin & Muros", _pn_txt, _pn_acc), unsafe_allow_html=True)
 
             with tab_radar:
                 c_prem = tac["total_call_prem_vol"]
@@ -2497,6 +2690,25 @@ if st.session_state.expirations:
                     )
                     st.markdown(radar_tbl_html, unsafe_allow_html=True)
                 st.caption("💡 **Cómo detectar entradas institucionales:** Cuando el **Ratio Vol/OI es > 1.0x** (y especialmente > 2.0x, marcado con 🔥), significa que están entrando contratos nuevos agresivos hoy que superan todo lo que había abierto antes.")
+                # Lectura automática de 1 línea para Trade Flow & Ratio Vol/OI
+                if c_pct >= 58:
+                    _tf_acc = "#2ecc71"
+                    _tf_lead = f"<b style='color:#2ecc71;'>Flujo en $ domina en Calls ({c_pct:.0f}%)</b> ({format_millions(c_prem, 'USD')} vs {format_millions(p_prem, 'USD')} Puts)"
+                elif p_pct >= 58:
+                    _tf_acc = "#ff4d4d"
+                    _tf_lead = f"<b style='color:#ff4d4d;'>Flujo en $ domina en Puts ({p_pct:.0f}%)</b> ({format_millions(p_prem, 'USD')} vs {format_millions(c_prem, 'USD')} Calls)"
+                else:
+                    _tf_acc = "#f0b90b"
+                    _tf_lead = f"<b style='color:#f0b90b;'>Flujo en $ balanceado</b> (Calls {c_pct:.0f}% / Puts {p_pct:.0f}%)"
+                _tf_hot_parts = []
+                if not tac["radar_df"].empty:
+                    _tf_hot = tac["radar_df"][tac["radar_df"]["vol_oi_ratio"] >= 1.0].head(2)
+                    if _tf_hot.empty:
+                        _tf_hot = tac["radar_df"].head(2)
+                    for _, _hr in _tf_hot.iterrows():
+                        _tf_hot_parts.append(f"<b>{str(_hr['contract_type'])} ${float(_hr['strike']):g}</b> ({float(_hr['vol_oi_ratio']):.1f}x)")
+                _tf_tail = f" · Contratos más agresivos: {' · '.join(_tf_hot_parts)}." if _tf_hot_parts else "."
+                st.markdown(_reading_bar("📌 Lectura Trade Flow", _tf_lead + _tf_tail, _tf_acc), unsafe_allow_html=True)
 
             # Fila 5: Gráficas de Exposición Verticales con Filtro de Rango Dinámico
             st.markdown("<h2 class='custom-header'>Gráficos de Exposición y Flujos</h2>", unsafe_allow_html=True)
@@ -2512,6 +2724,33 @@ if st.session_state.expirations:
             # Gráfico OI vs Net GEX
             fig_oi = plot_oi_gex_plotly(df_gex, res['Spot Price'], pct=rango_pct)
             st.plotly_chart(fig_oi, use_container_width=True)
+
+            # Lectura automática de 1 línea para Gráficos GEX & DEX
+            _gx_spot = float(res["Spot Price"])
+            _gx_sub = df_gex[(df_gex["strike"] >= _gx_spot * (1 - rango_pct / 100.0)) & (df_gex["strike"] <= _gx_spot * (1 + rango_pct / 100.0))] if not df_gex.empty else pd.DataFrame()
+            _dx_sub = df_dex[(df_dex["strike"] >= _gx_spot * (1 - rango_pct / 100.0)) & (df_dex["strike"] <= _gx_spot * (1 + rango_pct / 100.0))] if not df_dex.empty else pd.DataFrame()
+            _gx_bits = []
+            _gx_flip = float(res.get("Gamma Flip", 0.0) or 0.0)
+            if _gx_flip > 0:
+                if _gx_spot >= _gx_flip:
+                    _gx_acc = "#2ecc71"
+                    _gx_bits.append(f"<b style='color:#2ecc71;'>Arriba del Gamma Flip (${_gx_flip:g})</b> → régimen Gamma+ (movimientos más ordenados)")
+                else:
+                    _gx_acc = "#ff4d4d"
+                    _gx_bits.append(f"<b style='color:#ff4d4d;'>Debajo del Gamma Flip (${_gx_flip:g})</b> → régimen Gamma- (movimientos más rápidos)")
+            else:
+                _gx_acc = "#58a6ff"
+            if not _gx_sub.empty:
+                _gx_c = _gx_sub.loc[_gx_sub["call_gex"].idxmax()]
+                _gx_p = _gx_sub.loc[_gx_sub["put_gex"].idxmin()]
+                _gx_bits.append(f"Techo Call GEX en <b>${float(_gx_c['strike']):g}</b> ({format_millions(float(_gx_c['call_gex']), engine_mode)})")
+                _gx_bits.append(f"Foco Put GEX en <b>${float(_gx_p['strike']):g}</b> ({format_millions(float(_gx_p['put_gex']), engine_mode)})")
+            if not _dx_sub.empty and "call_dex" in _dx_sub.columns and "put_dex" in _dx_sub.columns:
+                _dx_c = _dx_sub.loc[_dx_sub["call_dex"].idxmax()]
+                _dx_p = _dx_sub.loc[_dx_sub["put_dex"].abs().idxmax()]
+                _gx_bits.append(f"Muros DEX: Call <b>${float(_dx_c['strike']):g}</b> · Put <b>${float(_dx_p['strike']):g}</b>")
+            if _gx_bits:
+                st.markdown(_reading_bar("📌 Lectura GEX & DEX", " · ".join(_gx_bits) + ".", _gx_acc), unsafe_allow_html=True)
 
             # Fila 6: Scanner de Contratos por Horizonte (4 vistas: Completa + Intradía + Swing + Largo Plazo)
             if not df_raw.empty:
@@ -2658,7 +2897,7 @@ if st.session_state.expirations:
                             return f'<span style="display:inline-block;padding:2px 6px;border-radius:4px;border:1px solid rgba(251,191,36,0.28);color:#94a3b8;">{txt}</span>'
                     return f'<span style="color:#8b949e;">{txt}</span>'
 
-                def _render_contract_scanner_tab(df_sub, banner_left, banner_right, footnote_txt):
+                def _render_contract_scanner_tab(df_sub, banner_left, banner_right, footnote_txt, horizon_key="all"):
                     if df_sub.empty:
                         st.info("No hay contratos activos en este horizonte para el ticker seleccionado.")
                         return
@@ -2818,6 +3057,153 @@ if st.session_state.expirations:
                         '</table></div>'
                     )
                     st.markdown(tbl_html, unsafe_allow_html=True)
+
+                    # Cuadro automático de 3 líneas: LECTURA DEL FLUJO adaptada al horizonte
+                    _sc_c = df_top[df_top["contract_type"] == "call"]
+                    _sc_p = df_top[df_top["contract_type"] == "put"]
+                    _c_vol_sum = int(_sc_c["volume"].sum()) if not _sc_c.empty else 0
+                    _p_vol_sum = int(_sc_p["volume"].sum()) if not _sc_p.empty else 0
+                    _c_oi_sum = int(_sc_c["open_interest"].sum()) if not _sc_c.empty else 0
+                    _p_oi_sum = int(_sc_p["open_interest"].sum()) if not _sc_p.empty else 0
+                    _net_gex_sum = float(df_top["net_gex"].sum())
+
+                    _top_cv = _sc_c.sort_values("volume", ascending=False).iloc[0] if (not _sc_c.empty and _sc_c["volume"].max() > 0) else None
+                    _top_pv = _sc_p.sort_values("volume", ascending=False).iloc[0] if (not _sc_p.empty and _sc_p["volume"].max() > 0) else None
+                    _top_co = _sc_c.sort_values("open_interest", ascending=False).iloc[0] if (not _sc_c.empty and _sc_c["open_interest"].max() > 0) else None
+                    _top_po = _sc_p.sort_values("open_interest", ascending=False).iloc[0] if (not _sc_p.empty and _sc_p["open_interest"].max() > 0) else None
+
+                    # Niveles congruentes respecto al Spot para Plan Long / Plan Short
+                    _c_above = _sc_c[_sc_c["strike"] >= spot_sc - 0.001].sort_values(["volume", "open_interest"], ascending=False)
+                    _p_below = _sc_p[_sc_p["strike"] <= spot_sc + 0.001].sort_values(["volume", "open_interest"], ascending=False)
+                    _near_call_st = float(_c_above.iloc[0]["strike"]) if not _c_above.empty else (float(_top_cv["strike"]) if _top_cv is not None else (float(_top_co["strike"]) if _top_co is not None else 0.0))
+                    _near_put_st = float(_p_below.iloc[0]["strike"]) if not _p_below.empty else (float(_top_pv["strike"]) if _top_pv is not None else (float(_top_po["strike"]) if _top_po is not None else 0.0))
+                    _p_deeper = _sc_p[_sc_p["strike"] < _near_put_st - 0.001].sort_values(["volume", "open_interest"], ascending=False) if _near_put_st > 0 else pd.DataFrame()
+                    _next_put_st = float(_p_deeper.iloc[0]["strike"]) if not _p_deeper.empty else 0.0
+
+                    # Contratos con flujo nuevo agresivo (Vol/OI >= 1.0x)
+                    _hot_list = []
+                    for _hi, _hr in df_top.iterrows():
+                        _hoi = int(_hr["open_interest"])
+                        _hvol = int(_hr["volume"])
+                        if (_hoi == 0 and _hvol >= 100) or (_hoi > 0 and (_hvol / _hoi) >= 1.0 and _hvol >= 500):
+                            _hrat = "NUEVO" if _hoi == 0 else f"{_hvol / _hoi:.1f}x"
+                            _hside = "CALL" if _hr["contract_type"] == "call" else "PUT"
+                            _hot_list.append(f"<b>{_hside} ${float(_hr['strike']):g}</b> ({int(_hr['dte'])}d, {_hvol:,} vol, {_hrat})")
+
+                    def _fmt_sc_row(rw, metric="vol"):
+                        if rw is None:
+                            return "N/D"
+                        st_f = f"${float(rw['strike']):g}"
+                        dte_f = f"{int(rw['dte'])}d"
+                        if metric == "oi":
+                            return f"<b>{st_f}</b> ({dte_f}, {int(rw['open_interest']):,} OI, Δ {float(rw['delta']):+.2f})"
+                        return f"<b>{st_f}</b> ({dte_f}, {int(rw['volume']):,} vol)"
+
+                    _sp_note = ""
+                    if spread_indices:
+                        _sp_rows = df_top.loc[sorted(list(spread_indices))]
+                        _sp_strikes = [f"${float(x):g}" for x in sorted(_sp_rows["strike"].unique().tolist())[:4]]
+                        _sp_note = f" · 🔀 Posible Spread detectado en <b>{' / '.join(_sp_strikes)}</b>"
+
+                    if horizon_key == "intra":
+                        _tot_iv = _c_vol_sum + _p_vol_sum
+                        _cp_ratio = (_c_vol_sum / _tot_iv * 100.0) if _tot_iv > 0 else 50.0
+                        if _cp_ratio >= 58 and _net_gex_sum >= 0:
+                            _sc_acc, _sc_bdr, _sc_bg = "#2ecc71", "rgba(46,204,113,0.45)", "rgba(46,204,113,0.06)"
+                            _sc_title = "🟢 LECTURA DEL FLUJO (INTRADÍA 0–7d): SESGO ALCISTA ACTIVO"
+                        elif _cp_ratio <= 42 or _net_gex_sum < 0:
+                            _sc_acc, _sc_bdr, _sc_bg = "#ff4d4d", "rgba(255,77,77,0.45)", "rgba(255,77,77,0.06)"
+                            _sc_title = "🔴 LECTURA DEL FLUJO (INTRADÍA 0–7d): PRECAUCIÓN / PRESIÓN BAJISTA"
+                        else:
+                            _sc_acc, _sc_bdr, _sc_bg = "#f0b90b", "rgba(240,185,11,0.45)", "rgba(240,185,11,0.06)"
+                            _sc_title = "🟡 LECTURA DEL FLUJO (INTRADÍA 0–7d): BATALLA EN RANGO"
+
+                        if _hot_list:
+                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas frescas en {' · '.join(_hot_list[:3])}{_sp_note}."
+                        else:
+                            _l1 = f"<b>• Flujo Activo Hoy:</b> Call líder {_fmt_sc_row(_top_cv, 'vol')} vs Put líder {_fmt_sc_row(_top_pv, 'vol')}{_sp_note}."
+
+                        if _near_put_st > 0 and _near_call_st > _near_put_st:
+                            _l2 = f"<b>• Plan Long:</b> Mientras sostenga soporte en <b>${_near_put_st:g}</b>, objetivo hacia el techo Call en <b>${_near_call_st:g}</b> (evita perseguir si rechaza ahí)."
+                        elif _near_call_st > 0:
+                            _l2 = f"<b>• Plan Long:</b> Vigila ruptura con volumen sobre <b>${_near_call_st:g}</b> para continuación alcista intradía."
+                        else:
+                            _l2 = "<b>• Plan Long:</b> Sin muro Call claro en esta vista; espera confirmación de precio y flujo comprador."
+
+                        if _near_put_st > 0 and _next_put_st > 0:
+                            _l3 = f"<b>• Plan Short:</b> Si pierde <b>${_near_put_st:g}</b> con volumen vendedor, riesgo de caída rápida hacia el siguiente imán Put en <b>${_next_put_st:g}</b>."
+                        elif _near_put_st > 0:
+                            _l3 = f"<b>• Plan Short:</b> Si rompe debajo de <b>${_near_put_st:g}</b> con aumento de IV, aumenta la presión bajista intradía."
+                        else:
+                            _l3 = "<b>• Plan Short:</b> Sin concentración fuerte de Puts activos en 0–7d; no forzar cortos contra tendencia."
+
+                    elif horizon_key == "swing":
+                        _c_sw = _c_oi_sum + _c_vol_sum
+                        _p_sw = _p_oi_sum + _p_vol_sum
+                        _tot_sw = _c_sw + _p_sw
+                        _sw_pct = (_c_sw / _tot_sw * 100.0) if _tot_sw > 0 else 50.0
+                        if _sw_pct >= 58:
+                            _sc_acc, _sc_bdr, _sc_bg = "#2ecc71", "rgba(46,204,113,0.45)", "rgba(46,204,113,0.06)"
+                            _sc_title = "🟢 LECTURA DEL FLUJO (SWING 8–60d): POSICIONAMIENTO ALCISTA"
+                        elif _sw_pct <= 42:
+                            _sc_acc, _sc_bdr, _sc_bg = "#ff4d4d", "rgba(255,77,77,0.45)", "rgba(255,77,77,0.06)"
+                            _sc_title = "🔴 LECTURA DEL FLUJO (SWING 8–60d): COBERTURA / SESGO BAJISTA"
+                        else:
+                            _sc_acc, _sc_bdr, _sc_bg = "#f0b90b", "rgba(240,185,11,0.45)", "rgba(240,185,11,0.06)"
+                            _sc_title = "🟡 LECTURA DEL FLUJO (SWING 8–60d): POSICIONAMIENTO MIXTO"
+
+                        _l1 = f"<b>• Niveles Institucionales:</b> Call principal {_fmt_sc_row(_top_co, 'oi')} · Put principal {_fmt_sc_row(_top_po, 'oi')}{_sp_note}."
+                        if _near_call_st > 0:
+                            _l2 = f"<b>• Plan Long Swing:</b> Buscar entradas en retrocesos ordenados apuntando a la zona de Calls en <b>${_near_call_st:g}</b> (tomar parciales ahí)."
+                        else:
+                            _l2 = "<b>• Plan Long Swing:</b> Sin objetivo Call dominante en 8–60d; prioriza gestión de riesgo estricta."
+                        if _near_put_st > 0:
+                            _l3 = f"<b>• Plan Short / Defensa:</b> El nivel <b>${_near_put_st:g}</b> actúa como piso/cobertura institucional; perderlo en cierre diario invalida el rebote."
+                        else:
+                            _l3 = "<b>• Plan Short / Defensa:</b> Sin muro Put fuerte en 8–60d; revisa la pestaña Largo Plazo para pisos estructurales."
+
+                    elif horizon_key == "leaps":
+                        _tot_lo = _c_oi_sum + _p_oi_sum
+                        _lo_c_pct = (_c_oi_sum / _tot_lo * 100.0) if _tot_lo > 0 else 50.0
+                        if _lo_c_pct >= 62:
+                            _sc_acc, _sc_bdr, _sc_bg = "#2ecc71", "rgba(46,204,113,0.45)", "rgba(46,204,113,0.06)"
+                        elif _lo_c_pct <= 38:
+                            _sc_acc, _sc_bdr, _sc_bg = "#ff4d4d", "rgba(255,77,77,0.45)", "rgba(255,77,77,0.06)"
+                        else:
+                            _sc_acc, _sc_bdr, _sc_bg = "#58a6ff", "rgba(88,166,255,0.45)", "rgba(88,166,255,0.06)"
+                        _sc_title = "🏛️ LECTURA DEL FLUJO (LARGO PLAZO >60d): MAPA ESTRUCTURAL DE FONDOS"
+                        _l1 = f"<b>• Pisos Macro (Puts):</b> Mayor cobertura/soporte de fondos en {_fmt_sc_row(_top_po, 'oi')}."
+                        _l2 = f"<b>• Techos / Objetivos Macro (Calls):</b> Mayor acumulación alcista en {_fmt_sc_row(_top_co, 'oi')}."
+                        _l3 = "<b>• Cómo usarlo:</b> Úsalo como mapa de tendencia y zonas clave a meses (aquí manda <b>OI + Delta</b>; no usar para scalping de hoy)."
+
+                    else:
+                        _tot_all = _c_oi_sum + _p_oi_sum + _c_vol_sum + _p_vol_sum
+                        _all_c_pct = ((_c_oi_sum + _c_vol_sum) / _tot_all * 100.0) if _tot_all > 0 else 50.0
+                        if _all_c_pct >= 58:
+                            _sc_acc, _sc_bdr, _sc_bg = "#2ecc71", "rgba(46,204,113,0.45)", "rgba(46,204,113,0.06)"
+                            _sc_title = "🟢 LECTURA DEL FLUJO (CADENA COMPLETA): DOMINAN CALLS"
+                        elif _all_c_pct <= 42:
+                            _sc_acc, _sc_bdr, _sc_bg = "#ff4d4d", "rgba(255,77,77,0.45)", "rgba(255,77,77,0.06)"
+                            _sc_title = "🔴 LECTURA DEL FLUJO (CADENA COMPLETA): DOMINAN PUTS / COBERTURAS"
+                        else:
+                            _sc_acc, _sc_bdr, _sc_bg = "#f0b90b", "rgba(240,185,11,0.45)", "rgba(240,185,11,0.06)"
+                            _sc_title = "🟡 LECTURA DEL FLUJO (CADENA COMPLETA): FLUJO EQUILIBRADO"
+
+                        _l1 = f"<b>• Muro Call Principal:</b> Mayor OI en {_fmt_sc_row(_top_co, 'oi')} · Mayor Vol hoy en {_fmt_sc_row(_top_cv, 'vol')}."
+                        _l2 = f"<b>• Muro Put Principal:</b> Mayor OI en {_fmt_sc_row(_top_po, 'oi')} · Mayor Vol hoy en {_fmt_sc_row(_top_pv, 'vol')}."
+                        _l3 = (
+                            f"<b>• Guía Rápida:</b> Spot actual en <b>${spot_sc:.2f}</b>{_sp_note} — usa <b>⚡ Intradía (0–7d)</b> para entradas de hoy y <b>📈 Swing (8–60d)</b> para posiciones de semanas."
+                        )
+
+                    _sc_box_html = (
+                        f'<div style="background:{_sc_bg};border:1px solid {_sc_bdr};border-left:4px solid {_sc_acc};'
+                        f'border-radius:8px;padding:10px 14px;margin:8px 0 6px 0;">'
+                        f'<div style="color:{_sc_acc};font-size:13px;font-weight:800;margin-bottom:5px;letter-spacing:0.2px;">{_sc_title}</div>'
+                        f'<div style="color:#d0d7de;font-size:12.5px;line-height:1.58;">'
+                        f'{_l1}<br>{_l2}<br>{_l3}'
+                        f'</div></div>'
+                    )
+                    st.markdown(_sc_box_html, unsafe_allow_html=True)
                     st.caption(footnote_txt)
 
                 source_tag = "Cadena completa" if using_full_chain else "Fechas seleccionadas"
@@ -2841,6 +3227,7 @@ if st.session_state.expirations:
                         f"<b>🌐 Vista Completa (Top {sc_top_n} OI + Volume)</b> · Todos los vencimientos combinados{strike_tag}",
                         f"Top {len(df_sc_all)} · {source_tag}",
                         "💡 **~** en GEX = estimado con Volume de hoy porque `OI = 0` (mañana pasa a GEX oficial). Cajitas llenas = Top 3 Volume (verde Calls / rojo Puts) · Bordes = Top 3 OI (cian Calls / ámbar Puts) · **🔀 Spread** = mismo tipo/DTE y volumen espejo.",
+                        horizon_key="all",
                     )
 
                 with tab_sc_intra:
@@ -2850,6 +3237,7 @@ if st.session_state.expirations:
                         f"<b>⚡ Intradía / Scalping (0–7 DTE)</b> · Prioriza Volume activo + GEX de hoy{strike_tag}",
                         f"Top {len(df_sc_intra)} · 0–7 DTE · {source_tag}",
                         "💡 En **0–7 DTE** mandan **Volume**, **Vol/OI ≥ 1.0x** y **GEX**: muestran dónde los dealers están ajustando cobertura hoy.",
+                        horizon_key="intra",
                     )
 
                 with tab_sc_swing:
@@ -2859,6 +3247,7 @@ if st.session_state.expirations:
                         f"<b>📈 Swing (8–60 DTE)</b> · Posicionamiento semanal/mensual, flujo nuevo y Spreads{strike_tag}",
                         f"Top {len(df_sc_swing)} · 8–60 DTE · {source_tag}",
                         "💡 Ideal para detectar apuestas institucionales de 2–8 semanas y **🔀 Spreads** sin ruido de 0DTE ni LEAPS.",
+                        horizon_key="swing",
                     )
 
                 with tab_sc_leaps:
@@ -2868,6 +3257,7 @@ if st.session_state.expirations:
                         f"<b>🏛️ Largo Plazo / LEAPS (&gt;60 DTE)</b> · Muros estructurales y coberturas de fondos{strike_tag}",
                         f"Top {len(df_sc_leaps)} · >60 DTE · {source_tag}",
                         "💡 Úsalos como **mapa macro** de pisos y techos institucionales a varios meses (aquí manda **OI + Delta** más que el GEX diario).",
+                        horizon_key="leaps",
                     )
 else:
     st.info("💡 Haz clic en 'Descargar Data' para cargar las fechas de expiración disponibles y comenzar.")
