@@ -317,6 +317,20 @@ def _build_full_chain_scanner_records(df_full, spot, mode="USD"):
         df['net_gex'] = sign * df['open_interest'] * df['gamma'] * gex_mult
         df['vol_gex'] = sign * df['volume'] * df['gamma'] * gex_mult
 
+        # Precio de prima estimado para medir dinero real ($) sin llamadas extra a la API
+        opt_p = pd.Series(0.0, index=df.index, dtype=float)
+        for pk in ('mid', 'mark', 'last', 'price', 'lastPrice'):
+            if pk in df.columns:
+                cand = pd.to_numeric(df[pk], errors='coerce').fillna(0.0)
+                opt_p = opt_p.where(opt_p > 0, cand)
+        if 'bid' in df.columns and 'ask' in df.columns:
+            b_s = pd.to_numeric(df['bid'], errors='coerce').fillna(0.0)
+            a_s = pd.to_numeric(df['ask'], errors='coerce').fillna(0.0)
+            mid_ba = np.where((b_s > 0) & (a_s > 0), 0.5 * (b_s + a_s), np.maximum(b_s, a_s))
+            opt_p = opt_p.where(opt_p > 0, pd.Series(mid_ba, index=df.index))
+        df['prem_vol_usd'] = (df['volume'] * opt_p * 100.0).round(0)
+        df['prem_oi_usd'] = (df['open_interest'] * opt_p * 100.0).round(0)
+
         df['_score_all'] = df['open_interest'] + df['volume']
         df['_score_intra'] = df['volume'] * 2.0 + df['open_interest']
 
@@ -332,7 +346,7 @@ def _build_full_chain_scanner_records(df_full, spot, mode="USD"):
             return []
         combined = pd.concat(non_empty, ignore_index=True)
         combined = combined.drop_duplicates(subset=['type', 'strike', 'expiry'], keep='first')
-        cols = ['type', 'strike', 'expiry', 'dte', 'open_interest', 'volume', 'delta', 'net_gex', 'vol_gex']
+        cols = ['type', 'strike', 'expiry', 'dte', 'open_interest', 'volume', 'delta', 'net_gex', 'vol_gex', 'prem_vol_usd', 'prem_oi_usd']
         return combined[cols].to_dict('records')
     except Exception as e:
         print(f"Error building full chain scanner records: {e}")
@@ -1234,19 +1248,25 @@ def calculate_tactical_metrics(df_gex, df_raw, spot, live_flow=None):
         def classify_signal(r):
             vol = float(r.get("volume", 0) or 0)
             ratio = float(r.get("vol_oi_ratio", 0) or 0)
+            prem = float(r.get("prem_vol_usd", 0) or 0)
+            delta_a = abs(float(r.get("delta", 0) or 0))
             if vol <= 0:
                 return "⏸️ Sin Volumen"
             if ratio >= 2.0:
-                return "🔥 Apertura Masiva"
+                if prem >= 15000.0 and delta_a >= 0.08:
+                    return "🔥 Apertura Masiva"
+                return "🎟️ Lotería / Cob."
             if ratio >= 0.75:
-                return "⚡ Flujo Activo"
+                if prem >= 15000.0 and delta_a >= 0.08:
+                    return "⚡ Flujo Activo"
+                return "🎟️ Lotería / Cob."
             if ratio >= 0.25:
                 return "📈 Rotación Mod."
             return "🏛️ Posición OI"
 
         df_r["signal"] = df_r.apply(classify_signal, axis=1)
         df_r["sort_key"] = df_r["prem_vol_usd"] + df_r["open_interest"] * 10.0
-        radar_df = df_r.sort_values(["volume", "prem_vol_usd", "open_interest"], ascending=False).head(12)[
+        radar_df = df_r.sort_values(["prem_vol_usd", "volume", "open_interest"], ascending=False).head(12)[
             ["contract_type", "strike", "dte", "volume", "open_interest", "vol_oi_ratio", "prem_vol_usd", "delta", "signal"]
         ].copy()
         radar_df["volume"] = radar_df["volume"].astype(int)
