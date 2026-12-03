@@ -2753,13 +2753,16 @@ if st.session_state.expirations:
             _dx_sub = df_dex[(df_dex["strike"] >= _gx_spot * (1 - rango_pct / 100.0)) & (df_dex["strike"] <= _gx_spot * (1 + rango_pct / 100.0))] if not df_dex.empty else pd.DataFrame()
             _gx_bits = []
             _gx_flip = float(res.get("Gamma Flip", 0.0) or 0.0)
-            if _gx_flip > 0:
-                if _gx_spot >= _gx_flip:
-                    _gx_acc = "#2ecc71"
-                    _gx_bits.append(f"<b style='color:#2ecc71;'>Arriba del Gamma Flip (${_gx_flip:g})</b> → régimen Gamma+ (movimientos más ordenados)")
-                else:
-                    _gx_acc = "#ff4d4d"
+            _gx_tot_net = float(res.get("Total Net GEX", 0.0) or 0.0)
+            if _gx_tot_net < 0 or (_gx_flip > 0 and _gx_spot < _gx_flip):
+                _gx_acc = "#ff4d4d"
+                if _gx_flip > 0 and _gx_spot < _gx_flip:
                     _gx_bits.append(f"<b style='color:#ff4d4d;'>Debajo del Gamma Flip (${_gx_flip:g})</b> → régimen Gamma- (movimientos más rápidos)")
+                else:
+                    _gx_bits.append(f"<b style='color:#ff4d4d;'>Régimen Gamma-</b> (GEX Neto {format_millions(_gx_tot_net, engine_mode)} → movimientos rápidos / alta volatilidad)")
+            elif _gx_flip > 0:
+                _gx_acc = "#2ecc71"
+                _gx_bits.append(f"<b style='color:#2ecc71;'>Arriba del Gamma Flip (${_gx_flip:g})</b> → régimen Gamma+ (movimientos más ordenados)")
             else:
                 _gx_acc = "#58a6ff"
             if not _gx_sub.empty:
@@ -3237,8 +3240,17 @@ if st.session_state.expirations:
 
                         _in_c_abv = _rank_intra_side(_in_c[_in_c["strike"] >= spot_sc - 0.001])
                         _in_p_blw = _rank_intra_side(_in_p[_in_p["strike"] <= spot_sc + 0.001])
-                        _in_call_st = float(_in_c_abv.iloc[0]["strike"]) if not _in_c_abv.empty else _near_call_st
-                        _in_put_st = float(_in_p_blw.iloc[0]["strike"]) if not _in_p_blw.empty else _near_put_st
+                        # Si no hay Calls con |Delta| >= 0.10 arriba del Spot, buscar solo Calls cercanos (+10%) con Delta > 0.03 (nunca Calls muertos Delta 0.00)
+                        if not _in_c_abv.empty:
+                            _in_call_st = float(_in_c_abv.iloc[0]["strike"])
+                        else:
+                            _in_c_fb = _sc_c[(_sc_c["strike"] >= spot_sc - 0.001) & (_sc_c["strike"] <= spot_sc * 1.10) & (_sc_c["delta"].abs() >= 0.03) & (_sc_c["volume"] > 0)].sort_values("strike", ascending=True)
+                            _in_call_st = float(_in_c_fb.iloc[0]["strike"]) if not _in_c_fb.empty else 0.0
+                        if not _in_p_blw.empty:
+                            _in_put_st = float(_in_p_blw.iloc[0]["strike"])
+                        else:
+                            _in_p_fb = _sc_p[(_sc_p["strike"] <= spot_sc + 0.001) & (_sc_p["strike"] >= spot_sc * 0.90) & (_sc_p["delta"].abs() >= 0.03) & (_sc_p["volume"] > 0)].sort_values("strike", ascending=False)
+                            _in_put_st = float(_in_p_fb.iloc[0]["strike"]) if not _in_p_fb.empty else 0.0
                         _in_c_higher = _in_c_abv[_in_c_abv["strike"] > _in_call_st + 0.001] if _in_call_st > 0 else pd.DataFrame()
                         _in_next_call_st = float(_in_c_higher.iloc[0]["strike"]) if not _in_c_higher.empty else 0.0
                         _in_p_lower = _in_p_blw[_in_p_blw["strike"] < _in_put_st - 0.001] if _in_put_st > 0 else pd.DataFrame()

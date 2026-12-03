@@ -854,8 +854,13 @@ def calc_gamma_flip(df, spot):
     df_active['sign'] = np.sign(df_active['net_gex'])
     df_active['sign_change'] = df_active['sign'].diff()
     
+    # El Gamma Flip real es el cruce de Negativo (abajo) -> Positivo (arriba), evitando falsos cruces de bajada
+    pos_crossings = df_active[df_active['sign_change'].notna() & (df_active['sign_change'] > 0)]
+    if not pos_crossings.empty:
+        closest_idx = (pos_crossings['strike'] - spot).abs().idxmin()
+        return float(pos_crossings.loc[closest_idx]['strike'])
+
     crossings = df_active[df_active['sign_change'].notna() & (df_active['sign_change'] != 0)]
-    
     if not crossings.empty:
         closest_idx = (crossings['strike'] - spot).abs().idxmin()
         return float(crossings.loc[closest_idx]['strike'])
