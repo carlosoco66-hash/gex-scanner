@@ -2723,7 +2723,11 @@ if st.session_state.expirations:
                 _tf_hot_parts = []
                 if not tac["radar_df"].empty:
                     _rdf = tac["radar_df"]
-                    _tf_hot = _rdf[(_rdf["vol_oi_ratio"] >= 1.0) & (_rdf["prem_vol_usd"] >= 15000.0) & (_rdf["delta"].abs() >= 0.08)].sort_values("prem_vol_usd", ascending=False).head(2)
+                    _tf_mask = (_rdf["vol_oi_ratio"] >= 1.0) & (
+                        ((_rdf["prem_vol_usd"] >= 15000.0) & (_rdf["delta"].abs() >= 0.08))
+                        | (_rdf["prem_vol_usd"] >= 50000.0)
+                    )
+                    _tf_hot = _rdf[_tf_mask].sort_values("prem_vol_usd", ascending=False).head(2)
                     if _tf_hot.empty:
                         _tf_hot = _rdf[_rdf["prem_vol_usd"] > 0].sort_values("prem_vol_usd", ascending=False).head(2)
                     if _tf_hot.empty:
@@ -2731,7 +2735,8 @@ if st.session_state.expirations:
                     for _, _hr in _tf_hot.iterrows():
                         _hp_usd = float(_hr["prem_vol_usd"])
                         _hp_txt = f", {format_millions(_hp_usd, 'USD')}" if _hp_usd > 0 else ""
-                        _tf_hot_parts.append(f"<b>{str(_hr['contract_type'])} ${float(_hr['strike']):g}</b> ({float(_hr['vol_oi_ratio']):.1f}x{_hp_txt})")
+                        _ext_ic = "🚨 " if (abs(float(_hr["delta"])) < 0.08 and _hp_usd >= 50000.0) else ""
+                        _tf_hot_parts.append(f"{_ext_ic}<b>{str(_hr['contract_type'])} ${float(_hr['strike']):g}</b> ({float(_hr['vol_oi_ratio']):.1f}x{_hp_txt})")
                 _tf_tail = f" · Mayor dinero real activo: {' · '.join(_tf_hot_parts)}." if _tf_hot_parts else "."
                 st.markdown(_reading_bar("📌 Lectura Trade Flow", _tf_lead + _tf_tail, _tf_acc), unsafe_allow_html=True)
 
@@ -3007,15 +3012,24 @@ if st.session_state.expirations:
                         oi_rank = co_ranks.get(idx_r, 0) if is_call else po_ranks.get(idx_r, 0)
                         vol_rank = cv_ranks.get(idx_r, 0) if is_call else pv_ranks.get(idx_r, 0)
 
-                        # Ratio Vol/OI y bandera de flujo nuevo (filtrando loterías de centavos con |Delta| < 0.08 o poca prima $)
+                        # Ratio Vol/OI y bandera de flujo nuevo:
+                        # - Dinero real cerca del precio (|Delta| >= 0.08 y >= $15K) -> 🔥 Nuevo
+                        # - Dinero fuerte en contrato OTM lejano (|Delta| < 0.08 pero >= $50K o >= 5K vol sin precio) -> 🚨 Extremo
+                        # - Poca prima real (< $15K o OTM < $50K) -> 🛡️ Cob. OTM
                         prem_v_sc = float(rr.get("prem_vol_usd", 0.0) or 0.0)
                         is_real_flow = (abs(delta_v) >= 0.08) and (prem_v_sc >= 15000.0 or prem_v_sc == 0.0)
+                        is_extreme_otm = (abs(delta_v) < 0.08) and ((prem_v_sc >= 50000.0) or (prem_v_sc == 0.0 and vol_v >= 5000))
                         is_hot_ratio = False
                         if oi_v == 0 and vol_v >= 100:
                             if is_real_flow:
                                 ratio_html = (
                                     '<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:700;font-size:11.5px;'
                                     'background:rgba(251,146,60,0.18);color:#fb923c;border:1px solid rgba(251,146,60,0.45);">🔥 NUEVO</span>'
+                                )
+                            elif is_extreme_otm:
+                                ratio_html = (
+                                    '<span title="Dinero fuerte en contrato OTM (alerta de movimiento violento)" style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:800;font-size:11.5px;'
+                                    'background:rgba(239,68,68,0.22);color:#ff6b6b;border:1px solid rgba(239,68,68,0.55);">🚨 EXTREMO</span>'
                                 )
                             else:
                                 ratio_html = (
@@ -3030,6 +3044,11 @@ if st.session_state.expirations:
                                     ratio_html = (
                                         f'<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:700;font-size:11.5px;'
                                         f'background:rgba(251,146,60,0.18);color:#fb923c;border:1px solid rgba(251,146,60,0.45);">{ratio_val:.2f}x</span>'
+                                    )
+                                elif is_extreme_otm:
+                                    ratio_html = (
+                                        f'<span title="Dinero fuerte en contrato OTM (≥ $50K)" style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:800;font-size:11.5px;'
+                                        f'background:rgba(239,68,68,0.22);color:#ff6b6b;border:1px solid rgba(239,68,68,0.55);">{ratio_val:.2f}x</span>'
                                     )
                                 else:
                                     ratio_html = (
@@ -3056,7 +3075,7 @@ if st.session_state.expirations:
                         else:
                             gex_html = f'<span style="color:#6e7681;">{format_millions(0, engine_mode)}</span>'
 
-                        # Estado ITM/OTM + badges (Spread / Nuevo / Cobertura OTM)
+                        # Estado ITM/OTM + badges (Spread / Nuevo / Extremo / Cobertura OTM)
                         itm_st = rr["ITM_State"]
                         itm_pill = (
                             '<span style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:700;font-size:11px;'
@@ -3078,9 +3097,15 @@ if st.session_state.expirations:
                                     ' <span style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:700;font-size:11px;'
                                     'background:rgba(251,146,60,0.18);color:#fb923c;border:1px solid rgba(251,146,60,0.45);">🔥 Nuevo</span>'
                                 )
+                            elif is_extreme_otm:
+                                extra_pills += (
+                                    ' <span title="Dinero fuerte en contrato OTM (≥ $50K) — alerta de movimiento violento" '
+                                    'style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:800;font-size:11px;'
+                                    'background:rgba(239,68,68,0.22);color:#ff6b6b;border:1px solid rgba(239,68,68,0.55);">🚨 Extremo</span>'
+                                )
                             else:
                                 extra_pills += (
-                                    ' <span title="Mucho volumen pero contrato lejano (|Delta| < 0.08) o baja prima en $ (< $15K)" '
+                                    ' <span title="Mucho volumen pero contrato lejano (|Delta| < 0.08) y baja prima en $" '
                                     'style="display:inline-block;padding:2px 6px;border-radius:4px;font-weight:600;font-size:11px;'
                                     'background:rgba(148,163,184,0.12);color:#94a3b8;border:1px solid #30363d;">🛡️ Cob. OTM</span>'
                                 )
@@ -3166,17 +3191,24 @@ if st.session_state.expirations:
                         _sp_note = f" · 🔀 Posible Spread detectado en <b>{' / '.join(_sp_strikes)}</b>"
 
                     if horizon_key == "intra":
-                        # Priorizar contratos cerca del precio (|Delta| >= 0.10) y dinero real ($) para evitar señales falsas de centavos
+                        # Para niveles Plan Long/Short: contratos cerca del precio (|Delta| >= 0.10).
+                        # Para sesgo en $ y alertas: incluir TAMBIÉN apuestas OTM con dinero fuerte (>= $50K) para no ocultar golpes violentos.
                         _in_near_df = df_top[df_top["delta"].abs() >= 0.10].copy()
                         if _in_near_df.empty:
                             _in_near_df = df_top.copy()
+                        _in_money_df = df_top[(df_top["delta"].abs() >= 0.10) | (df_top["prem_vol_usd"] >= 50000.0)].copy()
+                        if _in_money_df.empty:
+                            _in_money_df = _in_near_df.copy()
+
                         _in_c = _in_near_df[_in_near_df["contract_type"] == "call"].copy()
                         _in_p = _in_near_df[_in_near_df["contract_type"] == "put"].copy()
+                        _in_mc = _in_money_df[_in_money_df["contract_type"] == "call"]
+                        _in_mp = _in_money_df[_in_money_df["contract_type"] == "put"]
 
-                        _in_c_prem = float(_in_c["prem_vol_usd"].sum()) if not _in_c.empty else 0.0
-                        _in_p_prem = float(_in_p["prem_vol_usd"].sum()) if not _in_p.empty else 0.0
-                        _in_c_vol = int(_in_c["volume"].sum()) if not _in_c.empty else 0
-                        _in_p_vol = int(_in_p["volume"].sum()) if not _in_p.empty else 0
+                        _in_c_prem = float(_in_mc["prem_vol_usd"].sum()) if not _in_mc.empty else 0.0
+                        _in_p_prem = float(_in_mp["prem_vol_usd"].sum()) if not _in_mp.empty else 0.0
+                        _in_c_vol = int(_in_mc["volume"].sum()) if not _in_mc.empty else 0
+                        _in_p_vol = int(_in_mp["volume"].sum()) if not _in_mp.empty else 0
                         _in_gex_sum = float(_in_near_df["net_gex"].sum())
                         if (_in_c_prem + _in_p_prem) > 0:
                             _cp_ratio = _in_c_prem / (_in_c_prem + _in_p_prem) * 100.0
@@ -3212,8 +3244,9 @@ if st.session_state.expirations:
                         _in_p_lower = _in_p_blw[_in_p_blw["strike"] < _in_put_st - 0.001] if _in_put_st > 0 else pd.DataFrame()
                         _in_next_put_st = float(_in_p_lower.iloc[0]["strike"]) if not _in_p_lower.empty else 0.0
 
-                        # Separar flujo nuevo con dinero real cerca del precio vs coberturas/loterías baratas
+                        # Separar en 3 niveles: flujo activo cerca del precio, apuestas OTM extremas con dinero fuerte (>= $50K) y loterías baratas
                         _hot_near = []
+                        _hot_extreme = []
                         _hot_far = []
                         for _, _hr in df_top.sort_values(["dte", "prem_vol_usd", "volume"], ascending=[True, False, False]).iterrows():
                             _hoi = int(_hr["open_interest"])
@@ -3226,6 +3259,8 @@ if st.session_state.expirations:
                                 _hprem_s = f", {format_millions(_hprem, 'USD')}" if _hprem >= 1000.0 else ""
                                 if abs(_hdel) >= 0.10 and (_hprem >= 15000.0 or _hprem == 0.0):
                                     _hot_near.append(f"<b>{_hside} ${float(_hr['strike']):g}</b> ({int(_hr['dte'])}d, {_hvol:,} vol, {_hrat}{_hprem_s})")
+                                elif (_hprem >= 50000.0) or (_hprem == 0.0 and _hvol >= 5000):
+                                    _hot_extreme.append(f"<b>{_hside} ${float(_hr['strike']):g}</b> ({int(_hr['dte'])}d, {_hvol:,} vol, {_hrat}{_hprem_s})")
                                 else:
                                     _hot_far.append(f"<b>{_hside} ${float(_hr['strike']):g}</b> ({int(_hr['dte'])}d, {_hvol:,} vol, Δ {_hdel:+.2f}{_hprem_s})")
 
@@ -3253,13 +3288,17 @@ if st.session_state.expirations:
                                 break
 
                         _far_note = ""
-                        if _hot_far:
-                            _far_note = f" · 🛡️ Cobertura lejana (bajo GEX hoy): {_hot_far[0]}{_ratio_tag}"
+                        if _hot_extreme:
+                            _far_note = f" · <b style='color:#ff6b6b;'>🚨 ALERTA OTM (dinero fuerte):</b> {_hot_extreme[0]}{_ratio_tag}"
+                        elif _hot_far:
+                            _far_note = f" · 🛡️ Cobertura OTM menor: {_hot_far[0]}{_ratio_tag}"
                         elif _ratio_tag:
                             _far_note = _ratio_tag
 
                         if _hot_near:
                             _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas activas en {' · '.join(_hot_near[:3])}{_sp_note}{_far_note}."
+                        elif _hot_extreme:
+                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> <b style='color:#ff6b6b;'>🚨 ALERTA OTM (dinero fuerte):</b> {' · '.join(_hot_extreme[:2])}{_sp_note}{_ratio_tag}."
                         elif _hot_list:
                             _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas frescas en {' · '.join(_hot_list[:3])}{_sp_note}{_ratio_tag}."
                         else:
@@ -3281,19 +3320,24 @@ if st.session_state.expirations:
                             _l3 = "<b>• Plan Short:</b> Sin concentración fuerte de Puts activos cerca del precio; no forzar cortos contra tendencia."
 
                     elif horizon_key == "swing":
-                        # Filtrar loterías lejanas (|Delta| < 0.10) y ponderar por dinero real ($) en Swing
+                        # Niveles Swing cerca del precio (|Delta| >= 0.10), pero sesgo en $ incluye apuestas OTM fuertes (>= $50K vol o >= $100K OI)
                         _sw_near = df_top[df_top["delta"].abs() >= 0.10].copy()
                         if _sw_near.empty:
                             _sw_near = df_top.copy()
+                        _sw_money = df_top[(df_top["delta"].abs() >= 0.10) | (df_top["prem_vol_usd"] >= 50000.0) | (df_top["prem_oi_usd"] >= 100000.0)].copy()
+                        if _sw_money.empty:
+                            _sw_money = _sw_near.copy()
                         _sw_c = _sw_near[_sw_near["contract_type"] == "call"]
                         _sw_p = _sw_near[_sw_near["contract_type"] == "put"]
-                        _sw_c_usd = float((_sw_c["prem_oi_usd"] + _sw_c["prem_vol_usd"]).sum()) if not _sw_c.empty else 0.0
-                        _sw_p_usd = float((_sw_p["prem_oi_usd"] + _sw_p["prem_vol_usd"]).sum()) if not _sw_p.empty else 0.0
+                        _sw_mc = _sw_money[_sw_money["contract_type"] == "call"]
+                        _sw_mp = _sw_money[_sw_money["contract_type"] == "put"]
+                        _sw_c_usd = float((_sw_mc["prem_oi_usd"] + _sw_mc["prem_vol_usd"]).sum()) if not _sw_mc.empty else 0.0
+                        _sw_p_usd = float((_sw_mp["prem_oi_usd"] + _sw_mp["prem_vol_usd"]).sum()) if not _sw_mp.empty else 0.0
                         if (_sw_c_usd + _sw_p_usd) > 0:
                             _sw_pct = _sw_c_usd / (_sw_c_usd + _sw_p_usd) * 100.0
                         else:
-                            _c_sw = int((_sw_c["open_interest"] + _sw_c["volume"]).sum()) if not _sw_c.empty else 0
-                            _p_sw = int((_sw_p["open_interest"] + _sw_p["volume"]).sum()) if not _sw_p.empty else 0
+                            _c_sw = int((_sw_mc["open_interest"] + _sw_mc["volume"]).sum()) if not _sw_mc.empty else 0
+                            _p_sw = int((_sw_mp["open_interest"] + _sw_mp["volume"]).sum()) if not _sw_mp.empty else 0
                             _tot_sw = _c_sw + _p_sw
                             _sw_pct = (_c_sw / _tot_sw * 100.0) if _tot_sw > 0 else 50.0
 
@@ -3339,7 +3383,7 @@ if st.session_state.expirations:
                         _l3 = "<b>• Cómo usarlo:</b> Úsalo como mapa de tendencia y zonas clave a meses (aquí manda <b>OI + Delta</b>; no usar para scalping de hoy)."
 
                     else:
-                        _all_near = df_top[df_top["delta"].abs() >= 0.10].copy()
+                        _all_near = df_top[(df_top["delta"].abs() >= 0.10) | (df_top["prem_vol_usd"] >= 50000.0) | (df_top["prem_oi_usd"] >= 100000.0)].copy()
                         if _all_near.empty:
                             _all_near = df_top.copy()
                         _all_c = _all_near[_all_near["contract_type"] == "call"]

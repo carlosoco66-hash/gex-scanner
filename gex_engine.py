@@ -1255,10 +1255,14 @@ def calculate_tactical_metrics(df_gex, df_raw, spot, live_flow=None):
             if ratio >= 2.0:
                 if prem >= 15000.0 and delta_a >= 0.08:
                     return "🔥 Apertura Masiva"
+                if prem >= 50000.0:
+                    return "🚨 Apuesta Extrema"
                 return "🎟️ Lotería / Cob."
             if ratio >= 0.75:
                 if prem >= 15000.0 and delta_a >= 0.08:
                     return "⚡ Flujo Activo"
+                if prem >= 50000.0:
+                    return "🚨 Apuesta Extrema"
                 return "🎟️ Lotería / Cob."
             if ratio >= 0.25:
                 return "📈 Rotación Mod."
