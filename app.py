@@ -232,11 +232,32 @@ def format_millions(val, mode="USD"):
         return f"{prefix}{s}$"
 
 
-def _reading_bar(badge, body_html, accent="#58a6ff"):
+def _help_folder_html(simple_html, long_html, short_html, mistake_html, label="📂 Explicación clara y cómo operarlo ▾"):
+    return (
+        '<details style="margin-top:7px;">'
+        f'<summary style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;user-select:none;font-size:11.5px;font-weight:700;'
+        f'color:#93c5fd;background:rgba(56,189,248,0.10);border:1px solid rgba(56,189,248,0.30);border-radius:5px;padding:2px 9px;">{label}</summary>'
+        '<div style="margin-top:8px;padding-top:8px;border-top:1px dashed #30363d;display:flex;flex-direction:column;gap:6px;font-size:12px;line-height:1.52;">'
+        '<div style="background:#0d1117;border:1px solid #262c36;border-radius:6px;padding:7px 10px;color:#c9d1d9;">'
+        '<div style="color:#ffffff;font-weight:800;margin-bottom:2px;">🗣️ En palabras simples (sin tecnicismos)</div>'
+        f'{simple_html}</div>'
+        '<div style="background:#0d1117;border:1px solid #262c36;border-radius:6px;padding:7px 10px;color:#c9d1d9;">'
+        '<div style="color:#ffffff;font-weight:800;margin-bottom:3px;">🧭 Cómo se opera esto paso a paso</div>'
+        f'<div style="margin-bottom:3px;"><b style="color:#2ecc71;">• Si buscas subir (Long):</b> {long_html}</div>'
+        f'<div><b style="color:#ff4d4d;">• Si buscas bajar o protegerte (Short):</b> {short_html}</div>'
+        '</div>'
+        '<div style="background:#0d1117;border:1px solid #262c36;border-left:3px solid #f0b90b;border-radius:6px;padding:6px 10px;color:#fbbf24;font-size:11.8px;">'
+        f'<b>⚠️ Error #1 de principiante que debes evitar:</b> {mistake_html}</div>'
+        '</div></details>'
+    )
+
+
+def _reading_bar(badge, body_html, accent="#58a6ff", guide_html=""):
     return (
         f'<div style="background:#161b22;border:1px solid #30363d;border-left:4px solid {accent};'
         f'border-radius:8px;padding:8px 12px;margin:4px 0 12px 0;font-size:12.5px;line-height:1.5;color:#c9d1d9;">'
-        f'<span style="color:#ffffff;font-weight:800;">{badge}:</span> {body_html}'
+        f'<div><span style="color:#ffffff;font-weight:800;">{badge}:</span> {body_html}</div>'
+        f'{guide_html}'
         f'</div>'
     )
 
@@ -703,11 +724,20 @@ if _disc_configured:
             else:
                 _dw_acc = "#f0b90b"
                 _dw_tone = f"<b style='color:#f0b90b;'>Flujo mixto</b> (Calls {_dw_c_pct:.0f}% / Puts {_dw_p_pct:.0f}%)"
+            _dw_guide = _help_folder_html(
+                f"Esta tabla reúne el <b>dinero grande real ($)</b> que los fondos metieron en {ch_title} durante <b>{_dw_range_lbl}</b>. "
+                f"Hoy van <b>{_dw_c_pct:.0f}% en Calls</b> (apuestas a subir) vs <b>{_dw_p_pct:.0f}% en Puts</b> (apuestas a bajar o seguros). "
+                "Cuando un ticker se repite varios golpes (ej. <b>2x, 3x 🔥</b>), significa que están acumulando fuerte ahí.",
+                f"Revisa los líderes en verde ({_dw_c_ldr}), dale clic a su botón <b>🔍</b> abajo y confirma que también esté en <b>Gamma+</b> o rebotando sobre un soporte antes de comprar.",
+                f"Revisa los líderes en rojo ({_dw_p_ldr}); si son vencimientos cortos (<b>0–30d</b>) y el ticker está debajo del Gamma Flip, es alerta real de presión bajista o momento de proteger tus posiciones.",
+                "No compres ni vendas a ciegas solo porque salió una alerta en Discord. Un Put grande a 6–12 meses puede ser un simple seguro de un fondo que tiene millones en acciones; revisa siempre el vencimiento (DTE) y el GEX abajo.",
+            )
             st.markdown(
                 _reading_bar(
                     f"📌 Ballenas ({_dw_range_lbl})",
                     f"{_dw_tone} · 🟢 Top Calls: {_dw_c_ldr} · 🔴 Top Puts: {_dw_p_ldr}.",
                     _dw_acc,
+                    _dw_guide,
                 ),
                 unsafe_allow_html=True,
             )
@@ -801,11 +831,21 @@ if _disc_configured:
                 _dp_disp = format_millions(_dp_amt, "USD") if _dp_amt > 0 else str(_dp.get("amount_str", "-"))
                 _dp_parts.append(f"<b>{_dp['ticker']}</b> {_dp_disp} en <b>${float(_dp['price']):.2f}</b>")
             if _dp_parts:
+                _dp_top_tk = str(_dp_sorted[0]["ticker"])
+                _dp_top_pr = float(_dp_sorted[0]["price"])
+                _dp_guide = _help_folder_html(
+                    f"Los <b>Dark Pools</b> son compras o ventas gigantes de acciones que los bancos hacen fuera de la bolsa pública para no mover el precio de golpe. "
+                    f"El bloque más grande ahorita está en <b>{_dp_top_tk}</b> justo en <b>${_dp_top_pr:.2f}</b> — ese precio se vuelve una línea clave en el mapa.",
+                    f"Si <b>{_dp_top_tk}</b> se mantiene <b>arriba de ${_dp_top_pr:.2f}</b>, ese nivel suele funcionar como <b>piso/soporte</b> institucional donde los compradores defienden su entrada.",
+                    f"Si <b>{_dp_top_tk}</b> cae y se queda <b>debajo de ${_dp_top_pr:.2f}</b>, ese mismo nivel suele volverse un <b>techo/resistencia</b> difícil de cruzar.",
+                    "Un bloque Dark Pool NO dice por sí solo si fue compra o venta. Nunca entres solo por ver el monto: dibuja ese precio en TradingView y espera a ver si el mercado se queda arriba (soporte) o abajo (resistencia).",
+                )
                 st.markdown(
                     _reading_bar(
                         f"📌 Dark Pool ({_dw_range_lbl})",
                         f"Mayores bloques: {' · '.join(_dp_parts)} — vigila esos precios como zonas institucionales de soporte/resistencia.",
                         "#38bdf8",
+                        _dp_guide,
                     ),
                     unsafe_allow_html=True,
                 )
@@ -1169,11 +1209,20 @@ if st.session_state.expirations:
                     else:
                         _pf_acc = "#f0b90b"
                         _pf_lead = f"<b style='color:#f0b90b;'>Flujo equilibrado</b> (Calls {_pf_c_pct:.0f}% / Puts {_pf_p_pct:.0f}%)"
+                    _pf_guide = _help_folder_html(
+                        f"Esta tabla mide <b>dinero real en dólares ($)</b> alrededor del precio actual (<b>${_pf_spot:.2f}</b>), no solo cantidad de contratos. "
+                        f"Ahorita hay <b>{_pf_c_pct:.0f}% en Calls</b> ({format_millions(total_call_prem, 'USD')}) vs <b>{_pf_p_pct:.0f}% en Puts</b> ({format_millions(total_put_prem, 'USD')}). "
+                        f"El efectivo más pesado en Puts está en <b>${_pf_ps:g}</b> y en Calls en <b>${_pf_cs:g}</b>.",
+                        f"Busca compras cuando los Calls ganen terreno en dinero real o cuando el precio defienda un soporte firme; usa <b>${_pf_cs:g}</b> como referencia clave del lado Call.",
+                        f"Cuando los Puts dominan arriba del 65–70% en dólares (como con dinero pesado en <b>${_pf_ps:g}</b>), la presión favorece caídas o rebotes débiles: no luches contra esa corriente sin señal clara de giro.",
+                        "No te confundas con el tamaño de los números si la tabla está en modo <i>Open Interest</i> (dinero acumulado de días anteriores). Cambia el selector a <b>Volumen del Día</b> si quieres ver el efectivo fresco que está entrando HOY.",
+                    )
                     st.markdown(
                         _reading_bar(
                             "📌 Lectura Premium Flow",
                             f"{_pf_lead} · Mayor prima Put en <b>${_pf_ps:g}</b> ({format_millions(_pf_pv, 'USD')}, {_pf_p_pos}) · Mayor prima Call en <b>${_pf_cs:g}</b> ({format_millions(_pf_cv, 'USD')}, {_pf_c_pos}).",
                             _pf_acc,
+                            _pf_guide,
                         ),
                         unsafe_allow_html=True,
                     )
@@ -1431,11 +1480,21 @@ if st.session_state.expirations:
                         else:
                             _ts_acc = "#f0b90b"
                         _ts_gex_tail = (" · " + " · ".join(_ts_gex_bits)) if _ts_gex_bits else ""
+                        _ts_c1 = f"${float(_ts_c_near.iloc[0]['strike']):g}" if not _ts_c_near.empty else "el muro Call"
+                        _ts_p1 = f"${float(_ts_p_near.iloc[0]['strike']):g}" if not _ts_p_near.empty else "el muro Put"
+                        _ts_guide = _help_folder_html(
+                            f"Aquí ves <b>todos los vencimientos juntos en vivo</b> concentrados cerca del precio (±10%). "
+                            f"Las cajitas verdes muestran dónde están entrando más Calls (<b>{_ts_c1}</b>), las rojas dónde entran más Puts (<b>{_ts_p1}</b>) y <b>⚔️</b> marca una zona de batalla donde chocan ambos bandos.",
+                            f"Si el precio se mantiene arriba de <b>{_ts_p1}</b> y rompe con fuerza la zona Call en <b>{_ts_c1}</b> (mejor si el Net GEX ahí es verde), los compradores toman el control.",
+                            f"Si el precio falla debajo de <b>{_ts_p1}</b> y toda la columna <b>Net GEX</b> está en rojo (negativo), la presión bajista acelera rápido y conviene proteger o buscar cortos tras rechazo.",
+                            "No te fíes solo de una cajita verde o roja gigante en Volume sin mirar si ese strike está muy lejos del precio o si su Net GEX sigue en rojo fuerte. Siempre revisa quién domina el strike más cercano al precio.",
+                        )
                         st.markdown(
                             _reading_bar(
                                 "📌 Lectura Top Strikes (±10%)",
                                 f"🟢 Call Vol fuerte cerca del precio en {_ts_c_txt} vs 🔴 Put Vol en {_ts_p_txt}{_ts_gex_tail}.",
                                 _ts_acc,
+                                _ts_guide,
                             ),
                             unsafe_allow_html=True,
                         )
@@ -2554,7 +2613,17 @@ if st.session_state.expirations:
                         _vx_bits.append(f"Mayor VEX- acelerador en <b>${float(_vp_n['strike']):g}</b> ({format_millions(float(_vp_n['net_vex']), engine_mode)})")
                 if _vx_bits:
                     _vx_acc = "#2ecc71" if net_vex_val > 0 else ("#ff4d4d" if net_vex_val < 0 else "#58a6ff")
-                    st.markdown(_reading_bar("📌 Lectura VEX", " · ".join(_vx_bits) + ".", _vx_acc), unsafe_allow_html=True)
+                    _vx_p_st = f"${float(_vp_p['strike']):g}" if (not df_vp.empty and "net_vex" in df_vp.columns and not _vp_pos.empty) else "la zona verde (VEX+)"
+                    _vx_n_st = f"${float(_vp_n['strike']):g}" if (not df_vp.empty and "net_vex" in df_vp.columns and not _vp_neg.empty) else "la zona azul (VEX-)"
+                    _vx_guide = _help_folder_html(
+                        f"El <b>VEX (Vanna)</b> muestra qué hacen los bancos cuando sube o baja el miedo del mercado (la <b>Volatilidad Implícita o IV</b>). "
+                        f"En barras verdes (<b>{_vx_p_st}</b>), cuando el miedo (IV) baja, los bancos compran acciones y empujan el precio hacia arriba. "
+                        f"En barras azules (<b>{_vx_n_st}</b>), cuando el miedo (IV) sube, los bancos venden acciones y aceleran la caída.",
+                        f"El mejor momento para comprar es cuando ves la <b>IV bajando</b> (línea verde en el historial) y el precio acercándose o arriba de la zona <b>VEX+ ({_vx_p_st})</b>: ahí el viento sopla a favor de una subida ordenada.",
+                        f"Ten mucho cuidado (o busca protección/cortos) si ves la <b>IV subiendo fuerte</b> mientras el precio está en o debajo de la zona <b>VEX- ({_vx_n_st})</b>: esa mezcla suele disparar caídas rápidas.",
+                        "No mires el VEX sin revisar hacia dónde se mueve la IV arriba. Si la IV está quieta, el VEX está dormido; el VEX solo se activa cuando la IV sube o baja con fuerza.",
+                    )
+                    st.markdown(_reading_bar("📌 Lectura VEX", " · ".join(_vx_bits) + ".", _vx_acc, _vx_guide), unsafe_allow_html=True)
 
             with tab_chex:
                 df_cp = df_gex[(df_gex["strike"] >= spot_now * (1 - rango_pct / 100.0)) & (df_gex["strike"] <= spot_now * (1 + rango_pct / 100.0))].copy()
@@ -2597,7 +2666,17 @@ if st.session_state.expirations:
                     if not _cp_neg.empty:
                         _cp_n = _cp_neg.loc[_cp_neg["net_chex"].idxmin()]
                         _cx_bits.append(f"Presión Charm en <b>${float(_cp_n['strike']):g}</b>")
-                st.markdown(_reading_bar("📌 Lectura CHEX", " · ".join(_cx_bits) + ".", _cx_acc), unsafe_allow_html=True)
+                _cx_p_st = f"${float(_cp_p['strike']):g}" if (not df_cp.empty and "net_chex" in df_cp.columns and not _cp_pos.empty) else "la zona positiva"
+                _cx_n_st = f"${float(_cp_n['strike']):g}" if (not df_cp.empty and "net_chex" in df_cp.columns and not _cp_neg.empty) else "la zona negativa"
+                _cx_state_txt = "positivo (empuja compras suaves)" if net_chex_val > 0 else ("negativo (genera goteo vendedor)" if net_chex_val < 0 else "neutral (poco efecto hoy)")
+                _cx_guide = _help_folder_html(
+                    f"El <b>CHEX (Charm)</b> mide el empuje automático que genera el <b>paso del tiempo</b> (cuando las opciones se acercan a vencer). "
+                    f"Ahorita el CHEX neto está <b>{_cx_state_txt}</b>, con soporte Charm en <b>{_cx_p_st}</b> y presión en <b>{_cx_n_st}</b>.",
+                    f"Cuando el CHEX neto es <b>positivo</b> (sobre todo después del mediodía), el propio reloj ayuda a sostener el precio y favorece cierres firmes hacia <b>{_cx_p_st}</b>.",
+                    f"Cuando el CHEX neto es <b>negativo</b>, conforme pasan las horas los dealers van soltando acciones poco a poco (presión hacia <b>{_cx_n_st}</b>); evita quedarte en Calls 0DTE si el precio no despega.",
+                    "El CHEX no sirve para predecir explosiones súbitas por noticias: es un flujo lento y constante que se nota mucho más en la <b>segunda mitad del día</b> y en opciones de <b>0 a 5 días</b>.",
+                )
+                st.markdown(_reading_bar("📌 Lectura CHEX", " · ".join(_cx_bits) + ".", _cx_acc, _cx_guide), unsafe_allow_html=True)
 
             with tab_pin:
                 col_p1, col_p2, col_p3 = st.columns(3)
@@ -2653,7 +2732,13 @@ if st.session_state.expirations:
                         f"Atracción moderada en <b>${pin_st:g}</b> (Score {pin_sc:.0f}/100) con muros en "
                         f"<b>Piso ${p_wall:g} ↔ Techo ${c_wall:g}</b> — espera ruptura confirmada o rebote limpio en los extremos."
                     )
-                st.markdown(_reading_bar("📌 Lectura Pin & Muros", _pn_txt, _pn_acc), unsafe_allow_html=True)
+                _pn_guide = _help_folder_html(
+                    f"Esta pestaña te dice si el precio está siendo <b>atraído por un imán (Pin en ${pin_st:g}, fuerza {pin_sc:.0f}/100)</b> o si tiene espacio para moverse entre el piso <b>${p_wall:g}</b> (Put Wall) y el techo <b>${c_wall:g}</b> (Call Wall).",
+                    f"Busca entradas alcistas cerca del <b>Piso (${p_wall:g})</b> si el precio rebota con fuerza, o si rompe y se sostiene arriba del <b>Techo (${c_wall:g})</b>. Si compras en el piso, toma parciales al acercarse a <b>${c_wall:g}</b>.",
+                    f"Si el precio rechaza el <b>Techo (${c_wall:g})</b> o pierde el <b>Piso (${p_wall:g})</b> con volumen, aumenta el riesgo bajista y conviene proteger o buscar cortos hacia el siguiente nivel.",
+                    f"Cuando el <b>Pin Score es ≥ 65</b> (imán fuerte en <b>${pin_st:g}</b>), el precio suele quedarse atrapado de lado quemando el valor de las opciones por tiempo (theta). Nunca compres Calls o Puts de 0–1 día en medio de un pasillo apretado.",
+                )
+                st.markdown(_reading_bar("📌 Lectura Pin & Muros", _pn_txt, _pn_acc, _pn_guide), unsafe_allow_html=True)
 
             with tab_radar:
                 c_prem = tac["total_call_prem_vol"]
@@ -2738,7 +2823,14 @@ if st.session_state.expirations:
                         _ext_ic = "🚨 " if (abs(float(_hr["delta"])) < 0.08 and _hp_usd >= 50000.0) else ""
                         _tf_hot_parts.append(f"{_ext_ic}<b>{str(_hr['contract_type'])} ${float(_hr['strike']):g}</b> ({float(_hr['vol_oi_ratio']):.1f}x{_hp_txt})")
                 _tf_tail = f" · Mayor dinero real activo: {' · '.join(_tf_hot_parts)}." if _tf_hot_parts else "."
-                st.markdown(_reading_bar("📌 Lectura Trade Flow", _tf_lead + _tf_tail, _tf_acc), unsafe_allow_html=True)
+                _tf_guide = _help_folder_html(
+                    f"Aquí ves el <b>dinero real ($) operado hoy</b> ordenado de mayor a menor efectivo (Calls <b>{c_pct:.0f}%</b> vs Puts <b>{p_pct:.0f}%</b>). "
+                    "Cuando la columna <b>Vol/OI es ≥ 1.0x</b> (o <b>2.0x+ 🔥</b>), significa que hoy entró más volumen nuevo que todo lo que existía abierto ayer.",
+                    f"Busca contratos <b>CALL</b> con señal <b>🔥 Apertura Masiva</b> o <b>⚡ Flujo Activo</b> (dinero real ≥ $15K) y verifica que el precio esté arriba de soporte antes de sumarte.",
+                    f"Si ves <b>PUT</b> con <b>🔥 Apertura Masiva</b> o <b>🚨 Apuesta Extrema</b> (dinero fuerte ≥ $50K) y Puts superando el 60% del dinero total, es señal clara de defensa o ataque bajista.",
+                    "Mira siempre la columna <b>OI</b> junto a <b>Vol/OI</b>: si el OI era pequeño y el Vol/OI es gigante (ej. 10x+), es dinero NUEVO abriendo posición; si el OI ya era enorme de ayer y el precio se alejó en contra, puede ser gente cerrando contratos viejos. Ignora filas marcadas 🎟️ Lotería.",
+                )
+                st.markdown(_reading_bar("📌 Lectura Trade Flow", _tf_lead + _tf_tail, _tf_acc, _tf_guide), unsafe_allow_html=True)
 
             # Fila 5: Gráficas de Exposición Verticales con Filtro de Rango Dinámico
             st.markdown("<h2 class='custom-header'>Gráficos de Exposición y Flujos</h2>", unsafe_allow_html=True)
@@ -2775,7 +2867,43 @@ if st.session_state.expirations:
                 _dx_p = _dx_sub.loc[_dx_sub["put_dex"].abs().idxmax()]
                 _gx_bits.append(f"Muros DEX: Call <b>${float(_dx_c['strike']):g}</b> · Put <b>${float(_dx_p['strike']):g}</b>")
             if _gx_bits:
-                st.markdown(_reading_bar("📌 Lectura GEX & DEX", " · ".join(_gx_bits) + ".", _gx_acc), unsafe_allow_html=True)
+                _gx_c_st_s = f"${float(_gx_c['strike']):g}" if not _gx_sub.empty else "el techo Call"
+                _gx_p_st_s = f"${float(_gx_p['strike']):g}" if not _gx_sub.empty else "el foco Put"
+                _dx_p_st_s = f"${float(_dx_p['strike']):g}" if (not _dx_sub.empty and "call_dex" in _dx_sub.columns and "put_dex" in _dx_sub.columns) else _gx_p_st_s
+                if _gx_acc == "#ff4d4d":
+                    _gx_simple = (
+                        f"El precio (<b>${_gx_spot:.2f}</b>) está en <b style='color:#ff4d4d;'>zona nerviosa (Gamma-)</b>. "
+                        "Cuando pasa esto, los bancos grandes se ven obligados a vender si cae y comprar si sube, provocando <b>movimientos rápidos y bruscos</b>. "
+                        f"El techo principal de Calls está en <b>{_gx_c_st_s}</b> y el imán/foco Put más pesado en <b>{_gx_p_st_s}</b> (muro DEX Put en <b>{_dx_p_st_s}</b>)."
+                    )
+                    _gx_long = (
+                        f"Espera a que el precio <b>frene y rebote con fuerza</b> en <b>{_gx_p_st_s}</b> o <b>{_dx_p_st_s}</b> (o recupere arriba del Gamma Flip). "
+                        f"Si entras en rebote, usa <b>{_gx_c_st_s}</b> como zona para tomar ganancias porque ahí suele frenarse."
+                    )
+                    _gx_short = (
+                        f"Si el precio pierde <b>{_gx_p_st_s}</b> con volumen vendedor, la Gamma Negativa puede acelerar la caída rápidamente. "
+                        "Si ya tienes acciones o Calls y pierde ese nivel, activa stop o cobertura."
+                    )
+                    _gx_mistake = (
+                        f"No compres ni vendas a mitad del camino persiguiendo velas rápidas. En zona nerviosa (Gamma-) el precio da latigazos falsos; espera siempre reacción clara en <b>{_gx_p_st_s}</b> abajo o <b>{_gx_c_st_s}</b> arriba."
+                    )
+                else:
+                    _gx_simple = (
+                        f"El precio (<b>${_gx_spot:.2f}</b>) está en <b style='color:#2ecc71;'>zona tranquila (Gamma+)</b>. "
+                        "Aquí los bancos grandes amortiguan los golpes: compran cuando baja un poco y venden cuando sube mucho, generando <b>movimientos más ordenados y rebotes más limpios</b>. "
+                        f"El techo de Calls está en <b>{_gx_c_st_s}</b> y el soporte/foco Put en <b>{_gx_p_st_s}</b>."
+                    )
+                    _gx_long = (
+                        f"En Gamma+ funcionan mejor las compras en <b>retrocesos ordenados hacia soportes</b> (como <b>{_gx_p_st_s}</b> o el Gamma Flip), apuntando a tomar ganancias cerca del techo Call en <b>{_gx_c_st_s}</b>."
+                    )
+                    _gx_short = (
+                        f"Evita forzar cortos mientras siga arriba del Gamma Flip; solo considera cortos o protección si rechaza claramente <b>{_gx_c_st_s}</b> o si vuelve a caer debajo del Gamma Flip."
+                    )
+                    _gx_mistake = (
+                        f"No persigas compras pegado al techo Call (<b>{_gx_c_st_s}</b>): en Gamma+ los techos suelen frenar el precio y devolverte rápido hacia atrás."
+                    )
+                _gx_guide = _help_folder_html(_gx_simple, _gx_long, _gx_short, _gx_mistake)
+                st.markdown(_reading_bar("📌 Lectura GEX & DEX", " · ".join(_gx_bits) + ".", _gx_acc, _gx_guide), unsafe_allow_html=True)
 
             # Gráfico DEX
             fig_dex = plot_dex_plotly(df_dex, res['Spot Price'], mode=engine_mode, pct=rango_pct)
@@ -3423,13 +3551,79 @@ if st.session_state.expirations:
                             f"<b>• Guía Rápida:</b> Spot actual en <b>${spot_sc:.2f}</b>{_sp_note} — usa <b>⚡ Intradía (0–7d)</b> para entradas de hoy y <b>📈 Swing (8–60d)</b> para posiciones de semanas."
                         )
 
+                    if horizon_key == "intra":
+                        _sc_g_simple = (
+                            f"Esta vista filtra solo opciones de <b>0 a 7 días</b>, donde los bancos ajustan cobertura al minuto. "
+                            f"Hoy el precio actual está en <b>${spot_sc:.2f}</b>. Las etiquetas <b>🔥 Nuevo</b> muestran dinero real fresco entrando hoy, "
+                            "<b>🚨 Extremo</b> avisa de dinero fuerte (≥ $50K) en contratos lejanos y <b>🔀 Spread</b> indica jugadas combinadas de 2 strikes."
+                        )
+                        _sc_g_long = (
+                            f"Si el precio respeta el soporte (<b>${_in_put_st:g}</b>) y ves entrar dinero real en Calls cercanos (<b>🔥 Nuevo</b>), busca el recorrido hasta el techo Call (<b>${_in_call_st:g}</b>) y cobra parciales ahí."
+                            if (_in_put_st > 0 and _in_call_st > 0) else
+                            "Espera a que aparezca flujo nuevo real en Calls cerca del precio (🔥 Nuevo) y que el precio respete un soporte antes de entrar."
+                        )
+                        _sc_g_short = (
+                            f"Si pierde el soporte (<b>${_in_put_st:g}</b>) con Puts ganando dinero real (o alertas <b>🚨 Extremo</b> en Puts), la caída suele acelerar hacia el siguiente imán Put."
+                            if _in_put_st > 0 else
+                            "Si dominan Puts nuevos con dinero fuerte y el precio rompe mínimos intradía, prioriza protección o cortos tras rechazo."
+                        )
+                        _sc_g_mistake = (
+                            "No confundas volumen gigante con dinero real: si un contrato tiene <b>Delta 0.00–0.02</b> o dice <b>🛡️ Cob. OTM</b>, vale centavos y casi no mueve el precio. Y en los últimos 30 minutos de 0DTE, evita perseguir porque los market makers queman ambos lados."
+                        )
+                    elif horizon_key == "swing":
+                        _sc_g_simple = (
+                            f"Aquí ves apuestas institucionales de <b>2 a 8 semanas (8–60 DTE)</b>, sin el ruido nervioso del intradía. "
+                            "Muestra dónde los fondos grandes están acumulando contratos (<b>OI</b>) o armando <b>🔀 Spreads</b> para el próximo mes."
+                        )
+                        _sc_g_long = (
+                            f"Para operaciones de varios días, busca entradas en retrocesos sobre soportes diarios apuntando al muro Call Swing en <b>${_sw_call_st:g}</b>."
+                            if _sw_call_st > 0 else
+                            "Espera confirmación en vela diaria y acumulación en Calls Swing antes de abrir posiciones de varias semanas."
+                        )
+                        _sc_g_short = (
+                            f"Vigila el muro Put Swing en <b>${_sw_put_st:g}</b>: si el precio cierra el día debajo de ese nivel, la estructura alcista de semanas se debilita."
+                            if _sw_put_st > 0 else
+                            "Revisa si aparecen Puts grandes con Vol/OI ≥ 1.0x; suelen avisar coberturas fuertes para las próximas semanas."
+                        )
+                        _sc_g_mistake = (
+                            "No uses esta tabla para entradas de 5 minutos: los niveles Swing se confirman en <b>velas de 1 hora o cierres diarios</b>, no con mechas rápidas."
+                        )
+                    elif horizon_key == "leaps":
+                        _sc_g_simple = (
+                            "Los contratos de <b>más de 60 días (LEAPS)</b> son el mapa de largo plazo de los grandes fondos. "
+                            "Aquí manda el <b>OI</b> (dinero acumulado) y el <b>Delta</b>, no el movimiento de hoy."
+                        )
+                        _sc_g_long = (
+                            "Úsalo para saber dónde están los <b>objetivos macro</b> de varios meses (los mayores Call OI) y dónde los fondos suelen acumular si el precio cae a sus pisos."
+                        )
+                        _sc_g_short = (
+                            "Los mayores <b>Put OI</b> a varios meses marcan los seguros estructurales de los fondos: si el precio se acerca ahí en una caída grande, suelen defenderlo con fuerza o reajustar todo si se rompe."
+                        )
+                        _sc_g_mistake = (
+                            "Nunca uses contratos LEAPS (>60d) para hacer scalping hoy: su impacto diario es lento, sirven solo como brújula de tendencia mayor."
+                        )
+                    else:
+                        _sc_g_simple = (
+                            f"Esta vista junta <b>toda la cadena completa</b> (Intradía + Swing + Largo Plazo) para darte la foto general de los muros más grandes del ticker alrededor de <b>${spot_sc:.2f}</b>."
+                        )
+                        _sc_g_long = (
+                            "Identifica aquí los techos y pisos más gigantes del mercado y luego cámbiate a la pestaña <b>⚡ Intradía</b> (para entrar hoy) o <b>📈 Swing</b> (para semanas)."
+                        )
+                        _sc_g_short = (
+                            "Si el sesgo en dinero real ($) marca dominio fuerte de Puts y coincide con <b>Gamma-</b> arriba, mantén cautela con compras largas hasta ver soporte confirmado."
+                        )
+                        _sc_g_mistake = (
+                            "No mezcles vencimientos al operar: un muro enorme a 200 días no te protege en un trade de hoy. Usa esta pestaña como mapa general y ejecuta mirando <b>⚡ Intradía</b>."
+                        )
+
+                    _sc_guide_html = _help_folder_html(_sc_g_simple, _sc_g_long, _sc_g_short, _sc_g_mistake)
                     _sc_box_html = (
                         f'<div style="background:{_sc_bg};border:1px solid {_sc_bdr};border-left:4px solid {_sc_acc};'
                         f'border-radius:8px;padding:10px 14px;margin:8px 0 6px 0;">'
                         f'<div style="color:{_sc_acc};font-size:13px;font-weight:800;margin-bottom:5px;letter-spacing:0.2px;">{_sc_title}</div>'
                         f'<div style="color:#d0d7de;font-size:12.5px;line-height:1.58;">'
                         f'{_l1}<br>{_l2}<br>{_l3}'
-                        f'</div></div>'
+                        f'</div>{_sc_guide_html}</div>'
                     )
                     st.markdown(_sc_box_html, unsafe_allow_html=True)
                     st.caption(footnote_txt)
