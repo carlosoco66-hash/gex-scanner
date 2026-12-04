@@ -2913,7 +2913,7 @@ if st.session_state.expirations:
             fig_oi = plot_oi_gex_plotly(df_gex, res['Spot Price'], pct=rango_pct)
             st.plotly_chart(fig_oi, use_container_width=True)
 
-            # Fila 6: Scanner de Contratos por Horizonte (4 vistas: Completa + Intradía + Swing + Largo Plazo)
+            # Fila 6: Scanner de Contratos por Horizonte (7 vistas: Todos + 0d + 1–3d + 4–7d + 8–30d + 31–60d + >60d)
             if not df_raw.empty:
                 st.markdown("<h2 class='custom-header'>Scanner de Contratos (Top OI &amp; Volume)</h2>", unsafe_allow_html=True)
 
@@ -3072,9 +3072,9 @@ if st.session_state.expirations:
                             return f'<span style="display:inline-block;padding:2px 6px;border-radius:4px;border:1px solid rgba(251,191,36,0.28);color:#94a3b8;">{txt}</span>'
                     return f'<span style="color:#8b949e;">{txt}</span>'
 
-                def _render_contract_scanner_tab(df_sub, banner_left, banner_right, footnote_txt, horizon_key="all"):
+                def _render_contract_scanner_tab(df_sub, banner_left, banner_right, footnote_txt, horizon_key="all", empty_msg=None):
                     if df_sub.empty:
-                        st.info("No hay contratos activos en este horizonte para el ticker seleccionado.")
+                        st.info(empty_msg or "No hay contratos activos en este horizonte para el ticker seleccionado.")
                         return
 
                     df_top = df_sub.reset_index(drop=True)
@@ -3321,7 +3321,26 @@ if st.session_state.expirations:
                         _sp_strikes = [f"${float(x):g}" for x in sorted(_sp_rows["strike"].unique().tolist())[:4]]
                         _sp_note = f" · 🔀 Posible Spread detectado en <b>{' / '.join(_sp_strikes)}</b>"
 
-                    if horizon_key == "intra":
+                    if horizon_key in ("0d", "1_3d", "4_7d", "intra"):
+                        _h_short_lbl = {
+                            "0d": "HOY 0d",
+                            "1_3d": "CORTO 1–3d",
+                            "4_7d": "SEMANAL 4–7d",
+                            "intra": "INTRADÍA 0–7d",
+                        }.get(horizon_key, "INTRADÍA")
+                        _h_flow_lbl = {
+                            "0d": "Flujo Nuevo Hoy (0d)",
+                            "1_3d": "Flujo 1–3d",
+                            "4_7d": "Flujo Semanal (4–7d)",
+                            "intra": "Flujo Nuevo Hoy",
+                        }.get(horizon_key, "Flujo Nuevo Hoy")
+                        _h_act_lbl = {
+                            "0d": "Flujo Activo Hoy (0d)",
+                            "1_3d": "Flujo Activo 1–3d",
+                            "4_7d": "Flujo Activo 4–7d",
+                            "intra": "Flujo Activo Hoy",
+                        }.get(horizon_key, "Flujo Activo Hoy")
+
                         # Para niveles Plan Long/Short: contratos cerca del precio (|Delta| >= 0.10).
                         # Para sesgo en $ y alertas: incluir TAMBIÉN apuestas OTM con dinero fuerte (>= $50K) para no ocultar golpes violentos.
                         _in_near_df = df_top[df_top["delta"].abs() >= 0.10].copy()
@@ -3349,13 +3368,13 @@ if st.session_state.expirations:
 
                         if _cp_ratio >= 58 and _in_gex_sum >= 0:
                             _sc_acc, _sc_bdr, _sc_bg = "#2ecc71", "rgba(46,204,113,0.45)", "rgba(46,204,113,0.06)"
-                            _sc_title = "🟢 LECTURA DEL FLUJO (INTRADÍA 0–7d): SESGO ALCISTA ACTIVO"
+                            _sc_title = f"🟢 LECTURA DEL FLUJO ({_h_short_lbl}): SESGO ALCISTA ACTIVO"
                         elif _cp_ratio <= 42 or _in_gex_sum < 0:
                             _sc_acc, _sc_bdr, _sc_bg = "#ff4d4d", "rgba(255,77,77,0.45)", "rgba(255,77,77,0.06)"
-                            _sc_title = "🔴 LECTURA DEL FLUJO (INTRADÍA 0–7d): PRECAUCIÓN / PRESIÓN BAJISTA"
+                            _sc_title = f"🔴 LECTURA DEL FLUJO ({_h_short_lbl}): PRECAUCIÓN / PRESIÓN BAJISTA"
                         else:
                             _sc_acc, _sc_bdr, _sc_bg = "#f0b90b", "rgba(240,185,11,0.45)", "rgba(240,185,11,0.06)"
-                            _sc_title = "🟡 LECTURA DEL FLUJO (INTRADÍA 0–7d): BATALLA EN RANGO"
+                            _sc_title = f"🟡 LECTURA DEL FLUJO ({_h_short_lbl}): BATALLA EN RANGO"
 
                         def _rank_intra_side(df_side):
                             if df_side.empty:
@@ -3436,30 +3455,32 @@ if st.session_state.expirations:
                             _far_note = _ratio_tag
 
                         if _hot_near:
-                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas activas en {' · '.join(_hot_near[:3])}{_sp_note}{_far_note}."
+                            _l1 = f"<b>• {_h_flow_lbl}:</b> Entradas activas en {' · '.join(_hot_near[:3])}{_sp_note}{_far_note}."
                         elif _hot_extreme:
-                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> <b style='color:#ff6b6b;'>🚨 ALERTA OTM (dinero fuerte):</b> {' · '.join(_hot_extreme[:2])}{_sp_note}{_ratio_tag}."
+                            _l1 = f"<b>• {_h_flow_lbl}:</b> <b style='color:#ff6b6b;'>🚨 ALERTA OTM (dinero fuerte):</b> {' · '.join(_hot_extreme[:2])}{_sp_note}{_ratio_tag}."
                         elif _hot_list:
-                            _l1 = f"<b>• Flujo Nuevo Hoy:</b> Entradas frescas en {' · '.join(_hot_list[:3])}{_sp_note}{_ratio_tag}."
+                            _l1 = f"<b>• {_h_flow_lbl}:</b> Entradas frescas en {' · '.join(_hot_list[:3])}{_sp_note}{_ratio_tag}."
                         else:
-                            _l1 = f"<b>• Flujo Activo Hoy:</b> Call líder {_fmt_sc_row(_top_cv, 'vol')} vs Put líder {_fmt_sc_row(_top_pv, 'vol')}{_sp_note}{_far_note}."
+                            _l1 = f"<b>• {_h_act_lbl}:</b> Call líder {_fmt_sc_row(_top_cv, 'vol')} vs Put líder {_fmt_sc_row(_top_pv, 'vol')}{_sp_note}{_far_note}."
 
                         _next_c_txt = f" (siguiente muro <b>${_in_next_call_st:g}</b>)" if _in_next_call_st > 0 else ""
                         if _in_put_st > 0 and _in_call_st > _in_put_st:
                             _l2 = f"<b>• Plan Long:</b> Mientras sostenga soporte en <b>${_in_put_st:g}</b>, objetivo hacia el techo Call en <b>${_in_call_st:g}</b>{_next_c_txt} (evita perseguir si rechaza ahí)."
                         elif _in_call_st > 0:
-                            _l2 = f"<b>• Plan Long:</b> Vigila ruptura con volumen sobre <b>${_in_call_st:g}</b>{_next_c_txt} para continuación alcista intradía."
+                            _l2 = f"<b>• Plan Long:</b> Vigila ruptura con volumen sobre <b>${_in_call_st:g}</b>{_next_c_txt} para continuación alcista."
                         else:
                             _l2 = "<b>• Plan Long:</b> Sin muro Call claro cerca del precio; espera confirmación de flujo comprador."
 
                         if _in_put_st > 0 and _in_next_put_st > 0:
                             _l3 = f"<b>• Plan Short:</b> Si pierde <b>${_in_put_st:g}</b> con volumen vendedor, riesgo de caída rápida hacia el siguiente imán Put en <b>${_in_next_put_st:g}</b>."
                         elif _in_put_st > 0:
-                            _l3 = f"<b>• Plan Short:</b> Si rompe debajo de <b>${_in_put_st:g}</b> con aumento de IV, aumenta la presión bajista intradía."
+                            _l3 = f"<b>• Plan Short:</b> Si rompe debajo de <b>${_in_put_st:g}</b> con aumento de IV, aumenta la presión bajista."
                         else:
                             _l3 = "<b>• Plan Short:</b> Sin concentración fuerte de Puts activos cerca del precio; no forzar cortos contra tendencia."
 
-                    elif horizon_key == "swing":
+                    elif horizon_key in ("swing_30", "swing_60", "swing"):
+                        _sw_tag = "SWING 8–30d" if horizon_key == "swing_30" else ("MEDIO 31–60d" if horizon_key == "swing_60" else "SWING 8–60d")
+                        _sw_rng = "8–30d" if horizon_key == "swing_30" else ("31–60d" if horizon_key == "swing_60" else "8–60d")
                         # Niveles Swing cerca del precio (|Delta| >= 0.10), pero sesgo en $ incluye apuestas OTM fuertes (>= $50K vol o >= $100K OI)
                         _sw_near = df_top[df_top["delta"].abs() >= 0.10].copy()
                         if _sw_near.empty:
@@ -3490,23 +3511,23 @@ if st.session_state.expirations:
 
                         if _sw_pct >= 58:
                             _sc_acc, _sc_bdr, _sc_bg = "#2ecc71", "rgba(46,204,113,0.45)", "rgba(46,204,113,0.06)"
-                            _sc_title = "🟢 LECTURA DEL FLUJO (SWING 8–60d): POSICIONAMIENTO ALCISTA"
+                            _sc_title = f"🟢 LECTURA DEL FLUJO ({_sw_tag}): POSICIONAMIENTO ALCISTA"
                         elif _sw_pct <= 42:
                             _sc_acc, _sc_bdr, _sc_bg = "#ff4d4d", "rgba(255,77,77,0.45)", "rgba(255,77,77,0.06)"
-                            _sc_title = "🔴 LECTURA DEL FLUJO (SWING 8–60d): COBERTURA / SESGO BAJISTA"
+                            _sc_title = f"🔴 LECTURA DEL FLUJO ({_sw_tag}): COBERTURA / SESGO BAJISTA"
                         else:
                             _sc_acc, _sc_bdr, _sc_bg = "#f0b90b", "rgba(240,185,11,0.45)", "rgba(240,185,11,0.06)"
-                            _sc_title = "🟡 LECTURA DEL FLUJO (SWING 8–60d): POSICIONAMIENTO MIXTO"
+                            _sc_title = f"🟡 LECTURA DEL FLUJO ({_sw_tag}): POSICIONAMIENTO MIXTO"
 
                         _l1 = f"<b>• Niveles Institucionales:</b> Call principal {_fmt_sc_row(_sw_top_co, 'oi')} · Put principal {_fmt_sc_row(_sw_top_po, 'oi')}{_sp_note}."
                         if _sw_call_st > 0:
                             _l2 = f"<b>• Plan Long Swing:</b> Buscar entradas en retrocesos ordenados apuntando a la zona de Calls en <b>${_sw_call_st:g}</b> (tomar parciales ahí)."
                         else:
-                            _l2 = "<b>• Plan Long Swing:</b> Sin objetivo Call dominante cerca del precio en 8–60d; prioriza gestión de riesgo estricta."
+                            _l2 = f"<b>• Plan Long Swing:</b> Sin objetivo Call dominante cerca del precio en {_sw_rng}; prioriza gestión de riesgo estricta."
                         if _sw_put_st > 0:
                             _l3 = f"<b>• Plan Short / Defensa:</b> El nivel <b>${_sw_put_st:g}</b> actúa como piso/cobertura institucional; perderlo en cierre diario invalida el rebote."
                         else:
-                            _l3 = "<b>• Plan Short / Defensa:</b> Sin muro Put fuerte cerca del precio en 8–60d; revisa Largo Plazo para pisos estructurales."
+                            _l3 = f"<b>• Plan Short / Defensa:</b> Sin muro Put fuerte cerca del precio en {_sw_rng}; revisa Largo Plazo para pisos estructurales."
 
                     elif horizon_key == "leaps":
                         _tot_lo = _c_oi_sum + _p_oi_sum
@@ -3548,45 +3569,99 @@ if st.session_state.expirations:
                         _l1 = f"<b>• Muro Call Principal:</b> Mayor OI en {_fmt_sc_row(_top_co, 'oi')} · Mayor Vol hoy en {_fmt_sc_row(_top_cv, 'vol')}."
                         _l2 = f"<b>• Muro Put Principal:</b> Mayor OI en {_fmt_sc_row(_top_po, 'oi')} · Mayor Vol hoy en {_fmt_sc_row(_top_pv, 'vol')}."
                         _l3 = (
-                            f"<b>• Guía Rápida:</b> Spot actual en <b>${spot_sc:.2f}</b>{_sp_note} — usa <b>⚡ Intradía (0–7d)</b> para entradas de hoy y <b>📈 Swing (8–60d)</b> para posiciones de semanas."
+                            f"<b>• Guía Rápida:</b> Spot actual en <b>${spot_sc:.2f}</b>{_sp_note} — usa <b>⚡ Hoy (0d)</b> para scalping de hoy, <b>🔥 Corto (1–3d)</b> para el próximo vencimiento y <b>📈 Swing (8–30d)</b> / <b>🗓️ Medio (31–60d)</b> para semanas."
                         )
 
-                    if horizon_key == "intra":
+                    if horizon_key == "0d":
                         _sc_g_simple = (
-                            f"Esta vista filtra solo opciones de <b>0 a 7 días</b>, donde los bancos ajustan cobertura al minuto. "
-                            f"Hoy el precio actual está en <b>${spot_sc:.2f}</b>. Las etiquetas <b>🔥 Nuevo</b> muestran dinero real fresco entrando hoy, "
-                            "<b>🚨 Extremo</b> avisa de dinero fuerte (≥ $50K) en contratos lejanos y <b>🔀 Spread</b> indica jugadas combinadas de 2 strikes."
+                            f"Esta vista filtra <b>únicamente contratos que vencen HOY (0 DTE)</b>, sin ruido de otros vencimientos. "
+                            f"El precio actual está en <b>${spot_sc:.2f}</b>. Aquí ves el GEX real que vence hoy, dónde están cerrando/vendiendo Puts o Calls "
+                            "y las etiquetas <b>🔥 Nuevo</b> (dinero fresco), <b>🚨 Extremo</b> (≥ $50K en OTM) y <b>🔀 Spread</b>."
                         )
                         _sc_g_long = (
-                            f"Si el precio respeta el soporte (<b>${_in_put_st:g}</b>) y ves entrar dinero real en Calls cercanos (<b>🔥 Nuevo</b>), busca el recorrido hasta el techo Call (<b>${_in_call_st:g}</b>) y cobra parciales ahí."
+                            f"Si el precio respeta el soporte 0d (<b>${_in_put_st:g}</b>) y ves que el GEX negativo de esos Puts se encoge (toma de ganancias) mientras entran Calls (<b>🔥 Nuevo</b>), busca rebote hacia <b>${_in_call_st:g}</b>."
                             if (_in_put_st > 0 and _in_call_st > 0) else
-                            "Espera a que aparezca flujo nuevo real en Calls cerca del precio (🔥 Nuevo) y que el precio respete un soporte antes de entrar."
+                            "Espera a que los Puts 0d empiecen a soltar presión (GEX negativo bajando) y entre flujo nuevo real en Calls cercanos antes de entrar."
                         )
                         _sc_g_short = (
-                            f"Si pierde el soporte (<b>${_in_put_st:g}</b>) con Puts ganando dinero real (o alertas <b>🚨 Extremo</b> en Puts), la caída suele acelerar hacia el siguiente imán Put."
+                            f"Si pierde el soporte 0d (<b>${_in_put_st:g}</b>) con Puts aumentando volumen y GEX negativo, la caída suele acelerar rápido hacia el siguiente imán Put."
                             if _in_put_st > 0 else
-                            "Si dominan Puts nuevos con dinero fuerte y el precio rompe mínimos intradía, prioriza protección o cortos tras rechazo."
+                            "Si dominan Puts 0d nuevos con dinero fuerte y rompe mínimos del día, prioriza protección o cortos tras rechazo."
                         )
                         _sc_g_mistake = (
-                            "No confundas volumen gigante con dinero real: si un contrato tiene <b>Delta 0.00–0.02</b> o dice <b>🛡️ Cob. OTM</b>, vale centavos y casi no mueve el precio. Y en los últimos 30 minutos de 0DTE, evita perseguir porque los market makers queman ambos lados."
+                            "No persigas contratos 0d con <b>Delta 0.00–0.06</b> tarde en el día: el decaimiento por tiempo (theta) los quema en minutos si el precio se frena. Evita perseguir en los últimos 30 minutos de sesión."
                         )
-                    elif horizon_key == "swing":
+                    elif horizon_key == "1_3d":
                         _sc_g_simple = (
-                            f"Aquí ves apuestas institucionales de <b>2 a 8 semanas (8–60 DTE)</b>, sin el ruido nervioso del intradía. "
-                            "Muestra dónde los fondos grandes están acumulando contratos (<b>OI</b>) o armando <b>🔀 Spreads</b> para el próximo mes."
+                            f"Esta vista aísla contratos de <b>1 a 3 días (próximo 1–2 días hábiles, incluido lunes cuando es viernes)</b> alrededor de <b>${spot_sc:.2f}</b>. "
+                            "Muestra hacia dónde están <b>rolando</b> los traders el dinero hoy para mañana o el siguiente vencimiento."
                         )
                         _sc_g_long = (
-                            f"Para operaciones de varios días, busca entradas en retrocesos sobre soportes diarios apuntando al muro Call Swing en <b>${_sw_call_st:g}</b>."
-                            if _sw_call_st > 0 else
-                            "Espera confirmación en vela diaria y acumulación en Calls Swing antes de abrir posiciones de varias semanas."
+                            f"Si ves acumulación fresca en Calls 1–3d sobre <b>${_in_call_st:g}</b> mientras el precio sostiene soporte en <b>${_in_put_st:g}</b>, suele anticipar continuación o rebote para la próxima sesión."
+                            if (_in_put_st > 0 and _in_call_st > 0) else
+                            "Busca strikes con Vol/OI ≥ 1.0x (🔥 Nuevo) en Calls 1–3d: tienen mejor equilibrio entre movimiento rápido y menos desgaste por tiempo que el 0d."
                         )
                         _sc_g_short = (
-                            f"Vigila el muro Put Swing en <b>${_sw_put_st:g}</b>: si el precio cierra el día debajo de ese nivel, la estructura alcista de semanas se debilita."
-                            if _sw_put_st > 0 else
-                            "Revisa si aparecen Puts grandes con Vol/OI ≥ 1.0x; suelen avisar coberturas fuertes para las próximas semanas."
+                            f"Si entran Puts nuevos fuertes en <b>${_in_put_st:g}</b> (1–3d) y hoy se pierde ese nivel, el sesgo bajista suele continuar en la siguiente apertura."
+                            if _in_put_st > 0 else
+                            "Vigila si el flujo de Puts se está moviendo a strikes más bajos para mañana/lunes: es señal clara de cobertura defensiva."
                         )
                         _sc_g_mistake = (
-                            "No uses esta tabla para entradas de 5 minutos: los niveles Swing se confirman en <b>velas de 1 hora o cierres diarios</b>, no con mechas rápidas."
+                            "No confundas un cierre de posición de ayer con dinero nuevo: revisa siempre que el <b>Vol/OI ≥ 1.0x</b> (🔥 Nuevo) y que el contrato tenga <b>|Delta| ≥ 0.10</b>."
+                        )
+                    elif horizon_key in ("4_7d", "intra"):
+                        _sc_g_simple = (
+                            f"Esta vista filtra opciones de <b>4 a 7 días (vencimiento semanal)</b> alrededor de <b>${spot_sc:.2f}</b>. "
+                            "Separa las apuestas y coberturas de la <b>próxima semana</b> para que no ensucien tu lectura de hoy (0d), mostrando dinero nuevo (<b>🔥 Nuevo</b>) y alertas <b>🚨 Extremo</b>."
+                        )
+                        _sc_g_long = (
+                            f"Si hoy hay presión bajista pero en 4–7d ves escaleras de Calls nuevos (<b>${_in_call_st:g}</b>) con soporte en <b>${_in_put_st:g}</b>, los traders están comprando tiempo para un rebote en los próximos días."
+                            if (_in_put_st > 0 and _in_call_st > 0) else
+                            "Usa el flujo semanal 4–7d para entradas de 2 a 5 días con menos riesgo de theta que el 0d."
+                        )
+                        _sc_g_short = (
+                            f"Si aparecen Puts nuevos fuertes en <b>${_in_put_st:g}</b> o alertas <b>🚨 Extremo</b> en Puts 7d, indica que se están cubriendo contra una caída más profunda esta semana."
+                            if _in_put_st > 0 else
+                            "Atento a ratios Vol/OI gigantes en Puts semanales: suelen marcar coberturas institucionales contra eventos o rupturas técnicas."
+                        )
+                        _sc_g_mistake = (
+                            "Un flujo fuerte a 7d no obliga al precio a moverse hoy mismo: úsalo para dar contexto de dirección semanal y confirma tu punto de entrada en <b>⚡ Hoy (0d)</b>."
+                        )
+                    elif horizon_key in ("swing_30", "swing"):
+                        _sc_g_simple = (
+                            "Aquí ves apuestas institucionales de <b>8 a 30 días (vencimiento mensual / OPEX)</b>, sin el ruido nervioso del intradía. "
+                            "Muestra dónde los fondos grandes acumulan contratos (<b>OI</b>) o arman <b>🔀 Spreads</b> para las próximas 2 a 4 semanas."
+                        )
+                        _sc_g_long = (
+                            f"Para operaciones de 1 a 3 semanas, busca entradas en retrocesos sobre soportes diarios apuntando al muro Call mensual en <b>${_sw_call_st:g}</b>."
+                            if _sw_call_st > 0 else
+                            "Espera confirmación en vela diaria y acumulación en Calls 8–30d antes de abrir posiciones Swing."
+                        )
+                        _sc_g_short = (
+                            f"Vigila el muro Put mensual en <b>${_sw_put_st:g}</b>: si el precio cierra el día debajo de ese nivel, la estructura alcista de este mes se debilita."
+                            if _sw_put_st > 0 else
+                            "Revisa si aparecen Puts grandes con Vol/OI ≥ 1.0x en 8–30d; suelen avisar coberturas fuertes para el OPEX mensual."
+                        )
+                        _sc_g_mistake = (
+                            "No uses esta tabla para entradas de 5 minutos: los niveles de 8–30d se confirman en <b>velas de 1 hora o cierres diarios</b>, no con mechas rápidas."
+                        )
+                    elif horizon_key == "swing_60":
+                        _sc_g_simple = (
+                            "Aquí ves posicionamiento institucional de <b>31 a 60 días (1 a 2 meses)</b>: suele reflejar apuestas de mediano plazo, "
+                            "movimientos rumbo a reportes (earnings) o coberturas bimestrales de fondos."
+                        )
+                        _sc_g_long = (
+                            f"Para trades de varias semanas, usa el muro Call en <b>${_sw_call_st:g}</b> como zona objetivo de mediano plazo y cobra parciales al acercarse."
+                            if _sw_call_st > 0 else
+                            "Combina el OI acumulado en 31–60d con tendencia diaria/semanal para confirmar dirección de mediano plazo."
+                        )
+                        _sc_g_short = (
+                            f"El muro Put en <b>${_sw_put_st:g}</b> marca dónde los fondos compraron seguro para el próximo par de meses; perderlo en cierre semanal es alerta seria."
+                            if _sw_put_st > 0 else
+                            "Si dominan Puts en 31–60d con prima alta en $, mantén stops disciplinados en posiciones largas de varias semanas."
+                        )
+                        _sc_g_mistake = (
+                            "No confundas coberturas bimestrales (31–60d) con urgencia de hoy: aquí manda la tendencia diaria/semanal y el <b>OI acumulado</b>."
                         )
                     elif horizon_key == "leaps":
                         _sc_g_simple = (
@@ -3604,16 +3679,16 @@ if st.session_state.expirations:
                         )
                     else:
                         _sc_g_simple = (
-                            f"Esta vista junta <b>toda la cadena completa</b> (Intradía + Swing + Largo Plazo) para darte la foto general de los muros más grandes del ticker alrededor de <b>${spot_sc:.2f}</b>."
+                            f"Esta vista junta <b>toda la cadena completa</b> (Hoy + Corto + Semanal + Swing + Medio + Largo) para darte la foto general de los muros más grandes del ticker alrededor de <b>${spot_sc:.2f}</b>."
                         )
                         _sc_g_long = (
-                            "Identifica aquí los techos y pisos más gigantes del mercado y luego cámbiate a la pestaña <b>⚡ Intradía</b> (para entrar hoy) o <b>📈 Swing</b> (para semanas)."
+                            "Identifica aquí los techos y pisos más gigantes del mercado y luego cámbiate a <b>⚡ Hoy (0d)</b> / <b>🔥 Corto (1–3d)</b> para entradas rápidas o <b>📈 Swing (8–30d)</b> para semanas."
                         )
                         _sc_g_short = (
                             "Si el sesgo en dinero real ($) marca dominio fuerte de Puts y coincide con <b>Gamma-</b> arriba, mantén cautela con compras largas hasta ver soporte confirmado."
                         )
                         _sc_g_mistake = (
-                            "No mezcles vencimientos al operar: un muro enorme a 200 días no te protege en un trade de hoy. Usa esta pestaña como mapa general y ejecuta mirando <b>⚡ Intradía</b>."
+                            "No mezcles vencimientos al operar: un muro enorme a 200 días no te protege en un trade de hoy. Usa esta pestaña como mapa general y ejecuta mirando <b>⚡ Hoy (0d)</b> o <b>🔥 Corto (1–3d)</b>."
                         )
 
                     _sc_guide_html = _help_folder_html(_sc_g_simple, _sc_g_long, _sc_g_short, _sc_g_mistake)
@@ -3635,11 +3710,14 @@ if st.session_state.expirations:
                     tot_vol_s = int(df_contracts["volume"].sum()) if not df_contracts.empty else 0
                     strike_tag = f" · <span style='color:#fbbf24;'>Strikes {sc_strike_label} (Total OI: {tot_oi_s:,} · Vol: {tot_vol_s:,})</span>"
 
-                tab_sc_all, tab_sc_intra, tab_sc_swing, tab_sc_leaps = st.tabs([
-                    "🌐 Todos (Completa)",
-                    "⚡ Intradía (0–7d)",
-                    "📈 Swing (8–60d)",
-                    "🏛️ Largo Plazo (>60d)",
+                tab_sc_all, tab_sc_0d, tab_sc_1_3d, tab_sc_4_7d, tab_sc_sw30, tab_sc_sw60, tab_sc_leaps = st.tabs([
+                    "🌐 Todos",
+                    "⚡ Hoy (0d)",
+                    "🔥 Corto (1–3d)",
+                    "📅 Semanal (4–7d)",
+                    "📈 Swing (8–30d)",
+                    "🗓️ Medio (31–60d)",
+                    "🏛️ Largo (>60d)",
                 ])
 
                 with tab_sc_all:
@@ -3652,24 +3730,64 @@ if st.session_state.expirations:
                         horizon_key="all",
                     )
 
-                with tab_sc_intra:
-                    df_sc_intra = df_contracts[df_contracts["dte"] <= 7].nlargest(sc_top_n, "intra_score")
+                with tab_sc_0d:
+                    df_sc_0d = df_contracts[df_contracts["dte"] <= 0].nlargest(sc_top_n, "intra_score")
+                    _next_dtes_0d = df_contracts[df_contracts["dte"] > 0]["dte"] if not df_contracts.empty else pd.Series(dtype=int)
+                    if sc_strike_active:
+                        _empty_0d_msg = f"No hay contratos 0d hoy para los strikes {sc_strike_label}."
+                    elif not _next_dtes_0d.empty:
+                        _min_nd = int(_next_dtes_0d.min())
+                        _next_tab_hint = "🔥 Corto (1–3d)" if _min_nd <= 3 else ("📅 Semanal (4–7d)" if _min_nd <= 7 else "📈 Swing (8–30d)")
+                        _empty_0d_msg = f"Este ticker no tiene vencimiento 0d hoy — el próximo vencimiento es en **{_min_nd}d** (revisa **{_next_tab_hint}**)."
+                    else:
+                        _empty_0d_msg = "No hay contratos con vencimiento 0d hoy para el ticker seleccionado."
                     _render_contract_scanner_tab(
-                        df_sc_intra,
-                        f"<b>⚡ Intradía / Scalping (0–7 DTE)</b> · Prioriza Volume activo + GEX de hoy{strike_tag}",
-                        f"Top {len(df_sc_intra)} · 0–7 DTE · {source_tag}",
-                        "💡 En **0–7 DTE** mandan **Volume**, **Vol/OI ≥ 1.0x** y **GEX**: muestran dónde los dealers están ajustando cobertura hoy.",
-                        horizon_key="intra",
+                        df_sc_0d,
+                        f"<b>⚡ Hoy / Scalping (0 DTE)</b> · Solo contratos que vencen hoy + GEX del día{strike_tag}",
+                        f"Top {len(df_sc_0d)} · 0 DTE · {source_tag}",
+                        "💡 Puro **0 DTE (Hoy)**: mandan **Volume**, **Vol/OI ≥ 1.0x** y **GEX** del día sin ruido de otros vencimientos.",
+                        horizon_key="0d",
+                        empty_msg=_empty_0d_msg,
                     )
 
-                with tab_sc_swing:
-                    df_sc_swing = df_contracts[(df_contracts["dte"] >= 8) & (df_contracts["dte"] <= 60)].nlargest(sc_top_n, "oi_vol_sum")
+                with tab_sc_1_3d:
+                    df_sc_1_3d = df_contracts[(df_contracts["dte"] >= 1) & (df_contracts["dte"] <= 3)].nlargest(sc_top_n, "intra_score")
                     _render_contract_scanner_tab(
-                        df_sc_swing,
-                        f"<b>📈 Swing (8–60 DTE)</b> · Posicionamiento semanal/mensual, flujo nuevo y Spreads{strike_tag}",
-                        f"Top {len(df_sc_swing)} · 8–60 DTE · {source_tag}",
-                        "💡 Ideal para detectar apuestas institucionales de 2–8 semanas y **🔀 Spreads** sin ruido de 0DTE ni LEAPS.",
-                        horizon_key="swing",
+                        df_sc_1_3d,
+                        f"<b>🔥 Corto Plazo (1–3 DTE)</b> · Rolls inmediatos y próximo vencimiento (mañana / lunes){strike_tag}",
+                        f"Top {len(df_sc_1_3d)} · 1–3 DTE · {source_tag}",
+                        "💡 En **1–3 DTE** ves hacia dónde rolan las posiciones para el próximo 1–2 días hábiles (incluye lunes cuando hoy es viernes).",
+                        horizon_key="1_3d",
+                    )
+
+                with tab_sc_4_7d:
+                    df_sc_4_7d = df_contracts[(df_contracts["dte"] >= 4) & (df_contracts["dte"] <= 7)].nlargest(sc_top_n, "intra_score")
+                    _render_contract_scanner_tab(
+                        df_sc_4_7d,
+                        f"<b>📅 Semanal (4–7 DTE)</b> · Posicionamiento y coberturas para la próxima semana{strike_tag}",
+                        f"Top {len(df_sc_4_7d)} · 4–7 DTE · {source_tag}",
+                        "💡 En **4–7 DTE** ves apuestas direccionales y coberturas de la próxima semana sin contaminar el scalping de 0d.",
+                        horizon_key="4_7d",
+                    )
+
+                with tab_sc_sw30:
+                    df_sc_sw30 = df_contracts[(df_contracts["dte"] >= 8) & (df_contracts["dte"] <= 30)].nlargest(sc_top_n, "oi_vol_sum")
+                    _render_contract_scanner_tab(
+                        df_sc_sw30,
+                        f"<b>📈 Swing / Mensual (8–30 DTE)</b> · Posicionamiento de 2–4 semanas, OPEX y Spreads{strike_tag}",
+                        f"Top {len(df_sc_sw30)} · 8–30 DTE · {source_tag}",
+                        "💡 Ideal para detectar apuestas institucionales mensuales (OPEX) y **🔀 Spreads** de 2–4 semanas.",
+                        horizon_key="swing_30",
+                    )
+
+                with tab_sc_sw60:
+                    df_sc_sw60 = df_contracts[(df_contracts["dte"] >= 31) & (df_contracts["dte"] <= 60)].nlargest(sc_top_n, "oi_vol_sum")
+                    _render_contract_scanner_tab(
+                        df_sc_sw60,
+                        f"<b>🗓️ Mediano Plazo (31–60 DTE)</b> · Posicionamiento bimestral, earnings y coberturas{strike_tag}",
+                        f"Top {len(df_sc_sw60)} · 31–60 DTE · {source_tag}",
+                        "💡 Ideal para seguir acumulación institucional a 1–2 meses (manda **OI + prima en USD** y **🔀 Spreads**).",
+                        horizon_key="swing_60",
                     )
 
                 with tab_sc_leaps:
