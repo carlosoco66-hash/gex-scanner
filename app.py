@@ -2982,6 +2982,8 @@ if st.session_state.expirations:
                         if "prem_oi_usd" in df_contracts.columns else 0.0
                     )
 
+                df_contracts_unfiltered = df_contracts.copy()
+
                 # Filtro opcional por uno o varios strikes (ej. "20", "35, 36, 37", "20 25 30" o rango "35-38")
                 sc_strike_active = False
                 sc_strike_label = ""
@@ -3799,5 +3801,297 @@ if st.session_state.expirations:
                         "💡 Úsalos como **mapa macro** de pisos y techos institucionales a varios meses (aquí manda **OI + Delta** más que el GEX diario).",
                         horizon_key="leaps",
                     )
+
+                # Fila 6.5: Detector en Vivo — Volumen Calls vs Puts por Strike y Cierre/Venta de Puts (pegado al Scanner 0d)
+                if not df_contracts_unfiltered.empty:
+                    st.markdown(
+                        "<h3 class='custom-header' style='margin-top:18px;margin-bottom:8px;'>⚡ Detector en Vivo: Calls vs Puts y Cierre de Puts</h3>",
+                        unsafe_allow_html=True,
+                    )
+                    _has_0d_det = bool((df_contracts_unfiltered["dte"] <= 0).any())
+                    _has_1_3d_det = bool(((df_contracts_unfiltered["dte"] >= 1) & (df_contracts_unfiltered["dte"] <= 3)).any())
+                    _det_opts = ["0d (Hoy)", "1–3d", "0–7d"]
+                    _det_def_idx = 0 if _has_0d_det else (1 if _has_1_3d_det else 2)
+
+                    c_det1, c_det2, c_det3 = st.columns([2.0, 2.5, 1.5])
+                    with c_det1:
+                        _det_h_lbl = st.selectbox(
+                            "Horizonte Detector",
+                            _det_opts,
+                            index=_det_def_idx,
+                            key=f"pv_det_h_{ticker}",
+                            label_visibility="collapsed",
+                        )
+                    with c_det2:
+                        st.markdown(
+                            "<div style='padding-top:7px;font-size:12px;color:#8b949e;'>"
+                            "Compara el volumen y Delta actual contra la lectura anterior para detectar <b>cierre/venta de Puts</b>."
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
+                    with c_det3:
+                        if st.button("🔄 Actualizar Ahora", use_container_width=True, key="pv_det_refresh_btn"):
+                            st.cache_data.clear()
+                            st.session_state.force_refresh = True
+                            st.rerun()
+
+                    if _det_h_lbl == "0d (Hoy)":
+                        _df_det = df_contracts_unfiltered[df_contracts_unfiltered["dte"] <= 0].copy()
+                    elif _det_h_lbl == "1–3d":
+                        _df_det = df_contracts_unfiltered[(df_contracts_unfiltered["dte"] >= 1) & (df_contracts_unfiltered["dte"] <= 3)].copy()
+                    else:
+                        _df_det = df_contracts_unfiltered[df_contracts_unfiltered["dte"] <= 7].copy()
+
+                    if _df_det.empty:
+                        st.info(f"No hay contratos activos en **{_det_h_lbl}** para {ticker}. Cambia el selector a **1–3d** o **0–7d**.")
+                    else:
+                        # Agrupar por strike alrededor del Spot (±12%, o los 8 más cercanos/activos)
+                        _near_det = _df_det[
+                            (_df_det["strike"] >= spot_sc * 0.88) & (_df_det["strike"] <= spot_sc * 1.12)
+                        ].copy()
+                        if _near_det.empty:
+                            _near_det = _df_det.copy()
+
+                        _strike_rows = []
+                        for _st_v, _grp in _near_det.groupby("strike"):
+                            _gc = _grp[_grp["contract_type"] == "call"]
+                            _gp = _grp[_grp["contract_type"] == "put"]
+                            _cv = int(_gc["volume"].sum())
+                            _pv = int(_gp["volume"].sum())
+                            _co = int(_gc["open_interest"].sum())
+                            _po = int(_gp["open_interest"].sum())
+                            _pd_val = float(_gp.sort_values(["volume", "open_interest"], ascending=False).iloc[0]["delta"]) if not _gp.empty else 0.0
+                            _cd_val = float(_gc.sort_values(["volume", "open_interest"], ascending=False).iloc[0]["delta"]) if not _gc.empty else 0.0
+                            _ng_v = float(_grp["net_gex"].sum())
+                            _dist_s = abs(float(_st_v) - spot_sc)
+                            _strike_rows.append({
+                                "strike": float(_st_v),
+                                "call_vol": _cv,
+                                "put_vol": _pv,
+                                "tot_vol": _cv + _pv,
+                                "call_oi": _co,
+                                "put_oi": _po,
+                                "put_delta": _pd_val,
+                                "call_delta": _cd_val,
+                                "net_gex": _ng_v,
+                                "dist": _dist_s,
+                            })
+
+                        _df_st = pd.DataFrame(_strike_rows)
+                        # Seleccionar hasta 7 strikes clave (combina los más cercanos al Spot + mayor volumen)
+                        if len(_df_st) > 7:
+                            _closest_3 = _df_st.nsmallest(3, "dist")
+                            _top_vol_5 = _df_st.nlargest(5, "tot_vol")
+                            _df_st = pd.concat([_closest_3, _top_vol_5]).drop_duplicates(subset=["strike"])
+                            if len(_df_st) > 7:
+                                _df_st = _df_st.nlargest(7, "tot_vol")
+                        _df_st = _df_st.sort_values("strike", ascending=True).reset_index(drop=True)
+
+                        # Snapshot en session_state para comparar lectura anterior vs actual
+                        if "pv_det_snaps" not in st.session_state:
+                            st.session_state["pv_det_snaps"] = {}
+                        _snap_key = f"{ticker}|{_det_h_lbl}"
+                        _curr_map = {
+                            round(float(r["strike"]), 4): {
+                                "call_vol": int(r["call_vol"]),
+                                "put_vol": int(r["put_vol"]),
+                                "put_delta": float(r["put_delta"]),
+                                "call_delta": float(r["call_delta"]),
+                                "net_gex": float(r["net_gex"]),
+                            }
+                            for _, r in _df_st.iterrows()
+                        }
+                        _curr_snap = {
+                            "spot": float(spot_sc),
+                            "time": now_ca_str(),
+                            "tot_vol": int(_df_st["tot_vol"].sum()),
+                            "strikes": _curr_map,
+                        }
+                        _snap_entry = st.session_state["pv_det_snaps"].get(_snap_key)
+                        if _snap_entry is None:
+                            st.session_state["pv_det_snaps"][_snap_key] = {"prev": None, "curr": _curr_snap}
+                        else:
+                            _old_curr = _snap_entry.get("curr")
+                            if _old_curr is not None and (
+                                abs(_curr_snap["spot"] - float(_old_curr.get("spot", 0.0))) >= 0.005
+                                or _curr_snap["tot_vol"] != int(_old_curr.get("tot_vol", -1))
+                            ):
+                                _snap_entry["prev"] = _old_curr
+                                _snap_entry["curr"] = _curr_snap
+                        _prev_snap = st.session_state["pv_det_snaps"][_snap_key].get("prev")
+
+                        # Calcular deltas entre snapshot previo y actual
+                        _spot_diff = (spot_sc - float(_prev_snap["spot"])) if _prev_snap else 0.0
+                        _d_cvol_tot = 0
+                        _d_pvol_tot = 0
+                        _closing_put_strikes = []
+                        _opening_put_strikes = []
+                        _fresh_call_strikes = []
+
+                        _prev_s_map = _prev_snap.get("strikes", {}) if _prev_snap else {}
+                        _near_spot_idx = int(_df_st["dist"].idxmin()) if not _df_st.empty else 0
+                        _max_bar_vol = max(int(_df_st["call_vol"].max()), int(_df_st["put_vol"].max()), 1)
+
+                        _bar_cols_html = ""
+                        for _bi, _br in _df_st.iterrows():
+                            _sk = round(float(_br["strike"]), 4)
+                            _cv_i = int(_br["call_vol"])
+                            _pv_i = int(_br["put_vol"])
+                            _pd_i = float(_br["put_delta"])
+                            _ps_prev = _prev_s_map.get(_sk)
+                            _dc_i = (_cv_i - int(_ps_prev["call_vol"])) if _ps_prev else 0
+                            _dp_i = (_pv_i - int(_ps_prev["put_vol"])) if _ps_prev else 0
+                            _dpd_abs = (abs(_pd_i) - abs(float(_ps_prev["put_delta"]))) if _ps_prev else 0.0
+
+                            _d_cvol_tot += max(_dc_i, 0)
+                            _d_pvol_tot += max(_dp_i, 0)
+
+                            _st_badge_txt = f"Δ {_pd_i:+.2f}" if _pv_i > 0 else "—"
+                            _st_badge_clr = "#8b949e"
+
+                            if _prev_snap is not None:
+                                if _dp_i > 0 and _spot_diff > 0.01 and _dpd_abs < -0.01:
+                                    _st_badge_txt = "💸 Cerrando"
+                                    _st_badge_clr = "#2ecc71"
+                                    _closing_put_strikes.append(f"<b>${float(_br['strike']):g}</b> (+{_dp_i:,} vol, Δ {_pd_i:+.2f})")
+                                elif _dp_i > 0 and _spot_diff < -0.01 and _dpd_abs > 0.01:
+                                    _st_badge_txt = "🔴 Put +"
+                                    _st_badge_clr = "#ff4d4d"
+                                    _opening_put_strikes.append(f"<b>${float(_br['strike']):g}</b> (+{_dp_i:,} vol, Δ {_pd_i:+.2f})")
+                                elif _dc_i > 0 and _dc_i >= _dp_i:
+                                    _st_badge_txt = "🔥 Calls +"
+                                    _st_badge_clr = "#2ecc71"
+                                    _fresh_call_strikes.append(f"<b>${float(_br['strike']):g}</b> (+{_dc_i:,} vol)")
+                                elif _dp_i > 0:
+                                    _st_badge_txt = f"+{_dp_i:,} P"
+                                    _st_badge_clr = "#f0b90b"
+
+                            _c_h = max(4, int(round((_cv_i / _max_bar_vol) * 68))) if _cv_i > 0 else 2
+                            _p_h = max(4, int(round((_pv_i / _max_bar_vol) * 68))) if _pv_i > 0 else 2
+                            _c_lbl = f"{_cv_i/1000:.1f}k" if _cv_i >= 1000 else str(_cv_i)
+                            _p_lbl = f"{_pv_i/1000:.1f}k" if _pv_i >= 1000 else str(_pv_i)
+                            _dc_tag = f"<span style='color:#4ade80;font-size:10px;'>+{_dc_i:,}</span>" if _dc_i > 0 else ""
+                            _dp_tag = f"<span style='color:#f87171;font-size:10px;'>+{_dp_i:,}</span>" if _dp_i > 0 else ""
+                            _is_spot_col = (_bi == _near_spot_idx)
+                            _st_border = "border-top:2px solid #ffcc00;border-bottom:2px solid #ffcc00;color:#ffcc00;" if _is_spot_col else "border-top:1px solid #30363d;border-bottom:1px solid #30363d;color:#ffffff;"
+
+                            _bar_cols_html += (
+                                '<div style="flex:1;min-width:74px;display:flex;flex-direction:column;align-items:center;font-size:11.5px;">'
+                                '<div style="height:88px;width:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:1px;">'
+                                f'{_dc_tag}'
+                                f'<span style="color:#8b949e;font-size:11px;font-variant-numeric:tabular-nums;">{_c_lbl}</span>'
+                                f'<div style="width:24px;height:{_c_h}px;background:#2ecc71;opacity:0.88;border-radius:3px 3px 0 0;"></div>'
+                                '</div>'
+                                f'<div style="width:100%;text-align:center;font-weight:800;padding:3px 0;font-variant-numeric:tabular-nums;{_st_border}">${float(_br["strike"]):g}</div>'
+                                '<div style="height:88px;width:100%;display:flex;flex-direction:column;justify-content:flex-start;align-items:center;gap:1px;">'
+                                f'<div style="width:24px;height:{_p_h}px;background:#ff4d4d;opacity:0.88;border-radius:0 0 3px 3px;"></div>'
+                                f'<span style="color:#8b949e;font-size:11px;font-variant-numeric:tabular-nums;">{_p_lbl}</span>'
+                                f'{_dp_tag}'
+                                '</div>'
+                                f'<div style="margin-top:3px;text-align:center;font-weight:700;font-size:11px;color:{_st_badge_clr};white-space:nowrap;">{_st_badge_txt}</div>'
+                                '</div>'
+                            )
+
+                        # KPIs combinando Live Flow (FlashAlpha) + Snapshot Δ local
+                        _lf_dir_raw = str(lf_summary.get("flow_direction", "no_flow") or "no_flow").lower()
+                        _lf_pct_s = float(lf_summary.get("flow_gex_pct_shift", 0.0) or 0.0)
+                        _lf_oi_d = int(lf_summary.get("intraday_oi_delta", 0) or 0)
+
+                        if _lf_dir_raw == "bullish":
+                            _k_dir_txt, _k_dir_clr = "ALCISTA", "#2ecc71"
+                        elif _lf_dir_raw == "bearish":
+                            _k_dir_txt, _k_dir_clr = "BAJISTA", "#ff4d4d"
+                        elif _lf_dir_raw == "neutral":
+                            _k_dir_txt, _k_dir_clr = "NEUTRAL", "#f0b90b"
+                        else:
+                            _c_tot_d = int(_df_st["call_vol"].sum())
+                            _p_tot_d = int(_df_st["put_vol"].sum())
+                            if _c_tot_d > _p_tot_d * 1.15:
+                                _k_dir_txt, _k_dir_clr = "CALLS DOM.", "#2ecc71"
+                            elif _p_tot_d > _c_tot_d * 1.15:
+                                _k_dir_txt, _k_dir_clr = "PUTS DOM.", "#ff4d4d"
+                            else:
+                                _k_dir_txt, _k_dir_clr = "MIXTO", "#f0b90b"
+
+                        if _closing_put_strikes:
+                            _k_sig_txt, _k_sig_clr = "💸 Cierre Puts", "#2ecc71"
+                            _det_acc = "#2ecc71"
+                            _det_msg = (
+                                f"<b style='color:#2ecc71;'>Señal de Venta/Cierre de Puts ({_prev_snap['time']} → {_curr_snap['time']}):</b> "
+                                f"Subió el volumen Put en {' · '.join(_closing_put_strikes[:3])} <b>mientras el Spot subió ({_spot_diff:+.2f}) y su Delta bajó</b>"
+                                + (f" · además entraron Calls en {' · '.join(_fresh_call_strikes[:2])}." if _fresh_call_strikes else ".")
+                            )
+                        elif _opening_put_strikes:
+                            _k_sig_txt, _k_sig_clr = "🔴 Abriendo Puts", "#ff4d4d"
+                            _det_acc = "#ff4d4d"
+                            _det_msg = (
+                                f"<b style='color:#ff4d4d;'>Presión Put activa ({_prev_snap['time']} → {_curr_snap['time']}):</b> "
+                                f"Entró volumen Put en {' · '.join(_opening_put_strikes[:3])} <b>mientras el Spot cayó ({_spot_diff:+.2f}) y el Delta Put aumentó</b>. Todavía no muestran cierre."
+                            )
+                        elif _fresh_call_strikes and _spot_diff >= 0:
+                            _k_sig_txt, _k_sig_clr = "🔥 Entrando Calls", "#2ecc71"
+                            _det_acc = "#2ecc71"
+                            _det_msg = (
+                                f"<b style='color:#2ecc71;'>Flujo fresco en Calls ({_prev_snap['time']} → {_curr_snap['time']}):</b> "
+                                f"Entradas en {' · '.join(_fresh_call_strikes[:3])} con Spot en <b>${spot_sc:.2f}</b> ({_spot_diff:+.2f})."
+                            )
+                        elif _prev_snap is None:
+                            _k_sig_txt, _k_sig_clr = "⏳ Base lista", "#f0b90b"
+                            _det_acc = "#58a6ff"
+                            _det_msg = (
+                                f"<b>Lectura base guardada ({_curr_snap['time']}):</b> Spot en <b>${spot_sc:.2f}</b>. "
+                                "Pulsa <b>🔄 Actualizar Ahora</b> en 1–2 minutos para ver automáticamente dónde entra volumen nuevo (+Δ) y si están <b>cerrando Puts (💸)</b> o <b>abriendo presión (🔴)</b>."
+                            )
+                        else:
+                            _k_sig_txt, _k_sig_clr = "⚖️ En rango", "#f0b90b"
+                            _det_acc = "#f0b90b"
+                            _det_msg = (
+                                f"<b>Sin giro fuerte todavía ({_prev_snap['time']} → {_curr_snap['time']}):</b> "
+                                f"Spot <b>${spot_sc:.2f}</b> ({_spot_diff:+.2f}) · Δ Calls +{_d_cvol_tot:,} vs Δ Puts +{_d_pvol_tot:,}."
+                            )
+
+                        _spot_delta_html = ""
+                        if _prev_snap is not None and abs(_spot_diff) >= 0.005:
+                            _sd_clr = "#2ecc71" if _spot_diff > 0 else "#ff4d4d"
+                            _spot_delta_html = f" <span style='font-size:12px;color:{_sd_clr};'>({_spot_diff:+.2f})</span>"
+
+                        _gex_s_clr = "#2ecc71" if _lf_pct_s > 0 else ("#ff4d4d" if _lf_pct_s < 0 else "#c9d1d9")
+                        _gex_s_txt = f"{_lf_pct_s:+.1f}%" if _lf_dir_raw != "no_flow" else f"Δ Vol {_d_cvol_tot - _d_pvol_tot:+,}"
+                        _oi_d_sub = f" <span style='font-size:11px;color:#8b949e;'>(ΔOI {_lf_oi_d:+,})</span>" if _lf_oi_d != 0 else ""
+
+                        _det_html = (
+                            '<div style="background:#0d1117;border:1px solid #30363d;border-radius:10px;padding:12px 14px;margin-bottom:10px;">'
+                            '<div style="display:grid;grid-template-columns:repeat(4,minmax(110px,1fr));gap:8px;margin-bottom:12px;">'
+                            '<div style="background:#161b22;border:1px solid #30363d;border-radius:7px;padding:8px 10px;">'
+                            '<div style="color:#8b949e;font-size:11px;">Spot Actual</div>'
+                            f'<div style="color:#ffffff;font-size:16px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums;">${spot_sc:.2f}{_spot_delta_html}</div>'
+                            '</div>'
+                            '<div style="background:#161b22;border:1px solid #30363d;border-radius:7px;padding:8px 10px;">'
+                            '<div style="color:#8b949e;font-size:11px;">Flujo Live</div>'
+                            f'<div style="color:{_k_dir_clr};font-size:16px;font-weight:800;margin-top:2px;">{_k_dir_txt}</div>'
+                            '</div>'
+                            '<div style="background:#161b22;border:1px solid #30363d;border-radius:7px;padding:8px 10px;">'
+                            '<div style="color:#8b949e;font-size:11px;">Live GEX Shift</div>'
+                            f'<div style="color:{_gex_s_clr};font-size:16px;font-weight:800;margin-top:2px;font-variant-numeric:tabular-nums;">{_gex_s_txt}{_oi_d_sub}</div>'
+                            '</div>'
+                            '<div style="background:#161b22;border:1px solid #30363d;border-radius:7px;padding:8px 10px;">'
+                            f'<div style="color:#8b949e;font-size:11px;">Señal Puts ({_det_h_lbl})</div>'
+                            f'<div style="color:{_k_sig_clr};font-size:16px;font-weight:800;margin-top:2px;">{_k_sig_txt}</div>'
+                            '</div>'
+                            '</div>'
+                            '<div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#8b949e;margin-bottom:6px;">'
+                            f'<span>Volumen Activo por Strike ({_det_h_lbl}) · borde amarillo = strike más cercano al Spot</span>'
+                            '<span><span style="color:#2ecc71;font-weight:700;">■ Calls</span> &nbsp; <span style="color:#ff4d4d;font-weight:700;">■ Puts</span></span>'
+                            '</div>'
+                            '<div style="display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px 0;">'
+                            f'{_bar_cols_html}'
+                            '</div>'
+                            '</div>'
+                        )
+                        st.markdown(_det_html, unsafe_allow_html=True)
+                        st.markdown(
+                            _reading_bar(f"⚡ Detector ({_det_h_lbl})", _det_msg, _det_acc),
+                            unsafe_allow_html=True,
+                        )
 else:
     st.info("💡 Haz clic en 'Descargar Data' para cargar las fechas de expiración disponibles y comenzar.")
